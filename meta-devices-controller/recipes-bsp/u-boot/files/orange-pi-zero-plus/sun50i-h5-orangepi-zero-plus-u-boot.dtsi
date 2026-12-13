@@ -1,0 +1,20 @@
+/*
+ * Devices Controller additions to U-Boot's device tree for the Orange Pi Zero
+ * Plus. U-Boot includes only the first -u-boot.dtsi it finds, and this one is
+ * found first, so it must include sunxi-u-boot.dtsi: that file describes how
+ * u-boot-sunxi-with-spl.bin is assembled.
+ */
+#include "sunxi-u-boot.dtsi"
+
+/* USB ports 2 and 3, on the 13-pin header: the NAS expansion board's SSD. */
+&ehci2 { status = "okay"; };
+&ohci2 { status = "okay"; };
+&ehci3 { status = "okay"; };
+&ohci3 { status = "okay"; };
+
+/* U-Boot's SPI NOR driver binds only to "jedec,spi-nor". */
+&spi0 {
+	flash@0 {
+		compatible = "jedec,spi-nor";
+	};
+};
