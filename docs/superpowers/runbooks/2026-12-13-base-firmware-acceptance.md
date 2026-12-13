@@ -15,7 +15,8 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 |---|---|---|
 | 0 | The SoC is an H5 | 1 |
 | 1 | U-Boot boots from SPI flash and sees the SSD | 1 |
-| 2 to 4 | (added by later tasks) | 2 to 4 |
+| 2 | U-Boot provisions the SSD (part 1) and the board boots from it (part 2, added by a later task) | 2 |
+| 3 to 4 | (added by later tasks) | 3 to 4 |
 
 ---
 
@@ -29,6 +30,14 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 - `lrzsz`, for Y-modem transfers (`sb`; some distributions install it under
   another name, such as `lsb` or `lrzsz-sb`. Use the name yours has in the
   commands below).
+- For stage 2 only: a TFTP server. The commands in 2.3 use `dnsmasq`.
+
+**No SD card in the slot**, except the FEL card where step 0.1 asks for it:
+this U-Boot can also keep its environment on an SD card (support for that
+stays enabled so that U-Boot can start over FEL), and whenever both
+environment copies in SPI flash are invalid, as on the first boot, it loads
+the environment from a card that carries a `uboot.env` file and then saves to
+that card instead of the SPI flash.
 
 **File**
 
@@ -138,31 +147,28 @@ If it fails, use 1.1a instead; otherwise go on to 1.2.
    The console shows U-Boot starting. Press a key during the countdown to get
    the `=>` prompt. Messages that loading the environment from FAT or MMC
    failed are expected here.
-4. At the prompt, receive the file at 1.5 Mbaud:
+4. At the prompt, receive the file at 1.5 Mbaud and write it into SPI flash:
 
    ```
-   loady 0x42000000 1500000
+   run devctl_flash_uboot
    ```
 
    When U-Boot says to switch to 1500000 bps and press ENTER: `C-a C-b`,
    enter `1500000`, then press Enter. Then `C-a C-s` and give the file name
    `u-boot-sunxi-with-spl.bin`. When the transfer ends and U-Boot says to
    switch back to 115200 bps and press ESC: `C-a C-b`, enter `115200`, then
-   press Esc.
-5. Write it into SPI flash:
+   press Esc. The command then writes the U-Boot area of the flash, but only
+   if the file carries the Allwinner boot header and fits the 1.5 MiB area;
+   it never touches the environment area.
 
-   ```
-   sf probe
-   sf update 0x42000000 0 ${filesize}
-   ```
-
-**Must see.** `loady` reports a total size equal to the file size you noted
-under "File". `sf update` reports the bytes written and no error.
+**Must see.** `## Total Size      = 0x... = <n> Bytes`, with `<n>` equal to the
+file size you noted under "File". Then `SF: Detected ...` and a line
+`... bytes written, ... bytes skipped ...` with no error.
 
 **Do not** run `saveenv` in a U-Boot started over FEL. Write the flash only.
 
-If the transfer fails at 1500000, repeat step 4 with
-`loady 0x42000000 115200` (no speed switching; it takes longer).
+If the transfer fails at 1500000, type `setenv devctl_baud 115200` and repeat
+step 4 (no speed switching then; it takes longer).
 
 **Result:** ______________ (also note the speed used)
 
@@ -300,3 +306,241 @@ warning. `printenv` shows `devctl_slot=A`.
 | 1.4 SSD seen (vendor:product, port, delay needed) | |
 | 1.5 Built-in environment | |
 | 1.6 Environment survives a power-cycle | |
+
+---
+
+## Stage 2: provisioning the SSD, and booting from it
+
+Part 1 (this part) partitions and fills the SSD from the U-Boot prompt, over
+the serial line and over the network, checks that wrong input writes nothing,
+and updates U-Boot from the prompt. Part 2, the first boot from the SSD, is
+added by a later task.
+
+**Files.** Besides `u-boot-sunxi-with-spl.bin` (see "File" under "Before you
+start"), this stage needs the root filesystem image, which
+`bitbake devices-controller-image` builds; a build without it cannot run
+this stage yet. Copy it out of the build and note its size:
+
+```sh
+cp -L build/tmp/deploy/images/orange-pi-zero-plus/devices-controller-image-orange-pi-zero-plus.squashfs .
+stat -c %s devices-controller-image-orange-pi-zero-plus.squashfs
+```
+
+Image size (bytes): ______________
+
+**Boot from SPI flash, never over FEL, for this part.** The provisioning
+commands end by saving the environment. A U-Boot started over FEL keeps its
+environment on an SD card, not in SPI flash, so it would erase and write the
+whole SSD and then fail at that last step.
+
+**Stop at the prompt at every power-cycle.** Once the SSD is provisioned
+(2.2), U-Boot boots from it after the 2-second countdown unless you press a
+key.
+
+### 2.1 This build's U-Boot, with its default environment
+
+A saved environment is kept when U-Boot is replaced, and the one saved in 1.6
+may come from an earlier build that has no provisioning commands.
+
+**Do.** If the flash holds U-Boot from an earlier build than the one under
+test, first write this build's `u-boot-sunxi-with-spl.bin` as in 1.1 (or
+1.1a). Remove the SD card, power-cycle, and stop at the prompt.
+
+**Commands**
+
+```
+env default -a
+saveenv
+saveenv
+printenv provision_ssd
+```
+
+**Must see.** `## Resetting to default environment`, each `saveenv` ending
+with `OK`, and `provision_ssd=run devctl_prov_check devctl_prov_confirm && ...`.
+If `printenv` says `## Error: "provision_ssd" not defined`, the flash still
+holds an older U-Boot: repeat 1.1.
+
+**Result:** ______________
+
+### 2.2 Provision the SSD over the serial line
+
+**Do.** The SSD must be the only USB storage device: no USB stick in any port.
+picocom runs at 115200 as in "Serial console". At the prompt:
+
+```
+run provision_ssd
+```
+
+Then:
+
+1. At `This erases the whole USB disk. Type ERASE to go on:`, type `ERASE`
+   and press Enter.
+2. At `## Switch baudrate to 1500000 bps and press ENTER ...`: `C-a C-b`,
+   enter `1500000`, press Enter.
+3. At `## Ready for binary (ymodem) download to 0x42000000 at 1500000 bps...`:
+   `C-a C-s`, give the file name
+   `devices-controller-image-orange-pi-zero-plus.squashfs`, and start a
+   stopwatch as you press Enter.
+4. When `sb` has finished and U-Boot says
+   `## Switch baudrate to 115200 bps and press ESC ...`: stop the stopwatch,
+   then `C-a C-b`, enter `115200`, press Esc.
+
+U-Boot then checks the image, writes the partition table, the image into
+both slots and zeros over the start of `data`, and saves the environment.
+
+**Must see**
+
+- `## Total Size      = 0x... = <n> Bytes`, with `<n>` equal to the image
+  size you noted.
+- `Writing GPT: success!`
+- Three `usb write: device 0 block # ...` lines, each ending in
+  `blocks written: OK`; the third has `count 32768` (16 MiB).
+- `Saving Environment to SPIFlash... ` and, a few lines later, `OK`.
+
+Then check the result:
+
+```
+part list usb 0
+sqfsls usb 0:1 /boot
+sqfsls usb 0:2 /boot
+printenv devctl_slot upgrade_available bootcount
+```
+
+**Must see.** `part list` shows three partitions, `"rootfs_a"`,
+`"rootfs_b"` and `"data"`; for the first two, End LBA minus Start LBA is
+`0x5fffff` (3 GiB). Both `sqfsls` list `fitImage`. `printenv` shows
+`devctl_slot=A`, `upgrade_available=0`, `bootcount=0`. Copy the three `guid:`
+lines of `part list` into the result: a new partition table gets new ones.
+
+If the transfer fails at 1500000 (`sb` reports errors, or U-Boot prints
+`## Binary (ymodem) download aborted`), nothing was written. Type
+`setenv devctl_baud 115200` and run `provision_ssd` again: U-Boot then does
+not ask to switch speed, and the transfer runs at about 11 KB/s, roughly
+1.5 minutes per MB of image (the network route in 2.3 is much faster).
+provision_ssd saves the environment at its end, so this speed stays set
+afterwards.
+
+Transfer time (mm:ss): ______________ Speed used: ______________
+
+**Result:** ______________ (partition GUIDs: ______________)
+
+### 2.3 Provision the SSD over the network
+
+**Do.** Connect the board's Ethernet port to the network of the PC, which
+needs a DHCP server (a home router is one). On the PC, serve the image by
+TFTP from a folder that only holds it; with dnsmasq, which then serves TFTP
+and nothing else:
+
+```sh
+sudo mkdir -p /srv/tftp
+sudo cp devices-controller-image-orange-pi-zero-plus.squashfs /srv/tftp/
+sudo chmod 644 /srv/tftp/devices-controller-image-orange-pi-zero-plus.squashfs
+sudo dnsmasq --no-daemon --port=0 --enable-tftp --tftp-single-port --tftp-root=/srv/tftp
+```
+
+If the PC runs a firewall, allow UDP port 69 in. Find the PC's address on
+that network with `ip -4 addr`. At the U-Boot prompt, with that address in
+place of `<pc-address>`:
+
+```
+setenv serverip <pc-address>
+run provision_ssd_net
+```
+
+Type `ERASE` when asked.
+
+**Must see**
+
+- `DHCP client bound to address ...`
+- `TFTP from server <pc-address>; our IP address is ...`, a row of `#`, a
+  speed, and `Bytes transferred = <n> (... hex)` with `<n>` equal to the
+  image size. (If the DHCP server names a TFTP server of its own, the command
+  still uses `serverip`.)
+- Then the same as in 2.2: `Writing GPT: success!`, three `usb write` lines
+  ending in `blocks written: OK`, and the save ending in `OK`.
+
+Then repeat the checks of 2.2 (`part list usb 0`, both `sqfsls`, `printenv`).
+The `guid:` lines differ from those of 2.2; copy them into the result for 2.4.
+
+Speed shown by TFTP: ______________
+
+**Result:** ______________ (partition GUIDs: ______________)
+
+### 2.4 Wrong input writes nothing
+
+In each case below, U-Boot must print the message given, and **no**
+`Writing GPT`, `usb write` or `Saving Environment` line. After all four,
+`part list usb 0` must still show the `guid:` lines you copied in 2.3, and
+`printenv devctl_slot upgrade_available bootcount` must still show `A`, `0`,
+`0`.
+
+a. **Wrong word.** `run provision_ssd`, then type `erase` (lower case).
+   Must see `Not confirmed. Nothing was written.`, and no request to switch
+   speed.
+
+b. **Transfer cancelled.** `run provision_ssd`, type `ERASE`, switch speed
+   and start sending the `.squashfs` as in 2.2. While it runs, stop the sender
+   from a second terminal on the PC: `pkill -x sb` (or the name your `sb` has).
+   U-Boot stops at once if the sender sent a cancel as it quit, otherwise
+   when its retries run out, after about 40 seconds.
+   Must see `## Binary (ymodem) download aborted`. Then switch back to 115200
+   and press Esc as U-Boot asks.
+
+c. **Wrong file.** `run provision_ssd`, type `ERASE`, and send a file that is
+   not a SquashFS image: the `.swu` update file if the build has one yet,
+   otherwise `u-boot-sunxi-with-spl.bin`. Must see
+   `Not a SquashFS image. Nothing was written.`
+
+d. **Two USB drives.** Plug a USB stick into a free USB port, then
+   `run provision_ssd`. Must see
+   `More than one USB storage device: unplug all but the SSD. Nothing was written.`,
+   and no `ERASE` question. Unplug the stick afterwards.
+
+**Result:** a ______ b ______ c ______ d ______ GUIDs unchanged: ______
+
+### 2.5 Update U-Boot from the prompt
+
+**Do.** Write the same `u-boot-sunxi-with-spl.bin` into SPI flash from the
+running U-Boot:
+
+```
+run devctl_flash_uboot
+```
+
+Switch speed when asked, send `u-boot-sunxi-with-spl.bin` with `C-a C-s`,
+then switch back and press Esc when asked, as in 2.2.
+
+**Must see.** `## Total Size      = 0x... = <n> Bytes` with `<n>` the size of
+`u-boot-sunxi-with-spl.bin`; `SF: Detected ...`; and
+`<w> bytes written, <s> bytes skipped ...`, where `<w>` plus `<s>` is that
+size (the flash already holds this file, so most or all of it is skipped).
+Then power-cycle and stop at the prompt: the boot shows **no** `bad CRC`
+warning (the environment area was not touched), and `printenv devctl_slot`
+shows `devctl_slot=A`.
+
+**Result:** ______________
+
+### 2.6 The U-Boot update refuses a wrong file
+
+**Do.** `run devctl_flash_uboot`, and send the `.squashfs` instead (the
+transfer takes as long as in 2.2; the check comes after it).
+
+**Must see.** `No Allwinner boot header: not a U-Boot image. Flash not changed.`
+and no `SF:` or `bytes written` line. Then power-cycle and stop at the prompt:
+U-Boot starts as before, with no `bad CRC` warning, and
+`printenv devctl_slot` shows `devctl_slot=A`.
+
+**Result:** ______________
+
+---
+
+## Gate 2 summary
+
+| Step | Result |
+|---|---|
+| 2.1 This build's U-Boot, default environment saved | |
+| 2.2 Provisioned over the serial line (transfer time, speed) | |
+| 2.3 Provisioned over the network (TFTP speed) | |
+| 2.4 Wrong word, cancelled transfer, wrong file, two drives: nothing written | |
+| 2.5 U-Boot updated from the prompt, environment kept | |
+| 2.6 U-Boot update refuses the `.squashfs` | |
