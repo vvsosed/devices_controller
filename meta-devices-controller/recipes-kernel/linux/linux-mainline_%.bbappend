@@ -1,0 +1,144 @@
+# Devices Controller additions to the linux-mainline kernel for the Orange Pi
+# Zero Plus: everything on the way to the root file system on the USB SSD is
+# built in (there is no initramfs), the USB ports on the 13-pin header are
+# enabled, and the SPI flash is /dev/mtd0 for U-Boot's environment. The FIT
+# image /boot/fitImage is made by oe-core's linux-yocto-fitimage recipe from
+# what this recipe deploys (kernel-fit-extra-artifacts, machine file).
+# Build-time assertions stop the build when any of that is missing from the
+# result, or when the kernel is too large for U-Boot's bootm.
+
+FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
+
+# The recipe (kernel-yocto) merges a .cfg in SRC_URI into the configuration
+# itself. The patch was made with git format-patch in the recipe's source tree.
+SRC_URI:append:orange-pi-zero-plus = " \
+    file://devctl.cfg \
+    file://0001-arm64-dts-orangepi-zero-plus-enable-header-USB-ports.patch \
+"
+
+# fdtget, for the device-tree assertion.
+DEPENDS:append:orange-pi-zero-plus = " dtc-native"
+
+# No uncompressed kernel in /boot: every kernel module depends on kernel-base,
+# and kernel-base recommends kernel-image (/boot/Image). The root file system
+# carries the kernel only inside /boot/fitImage.
+RRECOMMENDS:${KERNEL_PACKAGE_NAME}-base:orange-pi-zero-plus = ""
+
+# --- Assertion: the configuration has every line of devctl.cfg ---------------
+inherit devctl-config-assert
+
+DEVCTL_REQUIRED_CONFIG:orange-pi-zero-plus = " \
+    CONFIG_USB_STORAGE=y \
+    CONFIG_USB_UAS=y \
+    CONFIG_BLK_DEV_SD=y \
+    CONFIG_USB_EHCI_HCD=y \
+    CONFIG_USB_EHCI_HCD_PLATFORM=y \
+    CONFIG_USB_OHCI_HCD=y \
+    CONFIG_USB_OHCI_HCD_PLATFORM=y \
+    CONFIG_PHY_SUN4I_USB=y \
+    CONFIG_EFI_PARTITION=y \
+    CONFIG_SQUASHFS=y \
+    CONFIG_SQUASHFS_ZLIB=y \
+    CONFIG_EXT4_FS=y \
+    CONFIG_OVERLAY_FS=y \
+    CONFIG_DEVTMPFS_MOUNT=y \
+    CONFIG_ZRAM=y \
+    CONFIG_ZRAM_BACKEND_LZ4=y \
+    CONFIG_RFKILL=y \
+    CONFIG_CFG80211=y \
+    CONFIG_STMMAC_ETH=y \
+    CONFIG_DWMAC_SUN8I=y \
+    CONFIG_REALTEK_PHY=y \
+    CONFIG_SPI_SUN6I=y \
+    CONFIG_MTD=y \
+    CONFIG_MTD_SPI_NOR=y \
+    CONFIG_MTD_SPI_NOR_USE_4K_SECTORS=y \
+    CONFIG_SUNXI_WATCHDOG=y \
+    CONFIG_SUN8I_THERMAL=y \
+    CONFIG_NVMEM_SUNXI_SID=y \
+    CONFIG_PANIC_TIMEOUT=10 \
+"
+
+# --- Assertion: header USB ports and SPI flash are enabled in the device tree -
+# EHCI2, OHCI2, EHCI3, OHCI3: the ports on the 13-pin header (the SSD is on
+# one of them). SPI0, the controller of the flash: /dev/mtd0.
+DEVCTL_KERNEL_DTB ??= ""
+DEVCTL_KERNEL_DTB:orange-pi-zero-plus = "allwinner/sun50i-h5-orangepi-zero-plus.dtb"
+DEVCTL_KERNEL_OKAY_NODES ??= ""
+DEVCTL_KERNEL_OKAY_NODES:orange-pi-zero-plus = " \
+    /soc/usb@1c1c000 \
+    /soc/usb@1c1c400 \
+    /soc/usb@1c1d000 \
+    /soc/usb@1c1d400 \
+    /soc/spi@1c68000 \
+"
+
+do_devctl_dtb_assert() {
+    [ -n "${DEVCTL_KERNEL_DTB}" ] || return 0
+    dtb=${B}/arch/${ARCH}/boot/dts/${DEVCTL_KERNEL_DTB}
+    [ -f "$dtb" ] || bbfatal "devctl-dtb-assert: $dtb was not built"
+    bad=""
+    for node in ${DEVCTL_KERNEL_OKAY_NODES}; do
+        status=$(fdtget -t s "$dtb" $node status 2>&1) || true
+        bbplain "devctl-dtb-assert: $node status: $status"
+        if [ "$status" != okay ]; then
+            bad="$bad $node"
+        fi
+    done
+    if [ -n "$bad" ]; then
+        bbfatal "devctl-dtb-assert: not okay in $dtb:$bad"
+    fi
+}
+addtask devctl_dtb_assert after do_compile before do_install do_deploy
+
+# --- Assertion: U-Boot's bootm can load the kernel ---------------------------
+# U-Boot loads the FIT at 0x4B000000 and decompresses the kernel to
+# UBOOT_LOADADDRESS (0x40200000). bootm (U-Boot 2026.01) resets the board,
+# instead of returning to the boot script, when the decompressed kernel is
+# larger than CONFIG_SYS_BOOTM_LEN or overlaps the FIT: a kernel that does not
+# fit means a reset loop in which the other slot is never tried. So:
+#  - the uncompressed Image is at most DEVCTL_KERNEL_BOOTM_LEN bytes. That is
+#    U-Boot's CONFIG_SYS_BOOTM_LEN, and u-boot_%.bbappend asserts the same
+#    value in U-Boot's .config: change the two together;
+#  - UBOOT_LOADADDRESS + image_size stays below DEVCTL_KERNEL_END_LIMIT.
+#    image_size, from the arm64 Image header, is the kernel's size in memory,
+#    BSS included. The limit is 0x40000000 + bootm_size (devctl-uboot.env), the
+#    top of the window in which bootm places the device tree, below the FIT.
+DEVCTL_KERNEL_BOOTM_LEN ??= ""
+DEVCTL_KERNEL_BOOTM_LEN:orange-pi-zero-plus = "0x8000000"
+DEVCTL_KERNEL_END_LIMIT ??= ""
+DEVCTL_KERNEL_END_LIMIT:orange-pi-zero-plus = "0x4A000000"
+
+python do_devctl_size_assert() {
+    import struct
+    if not d.getVar('DEVCTL_KERNEL_BOOTM_LEN'):
+        return
+    bootm_len = int(d.getVar('DEVCTL_KERNEL_BOOTM_LEN'), 0)
+    end_limit = int(d.getVar('DEVCTL_KERNEL_END_LIMIT'), 0)
+    load = int(d.getVar('UBOOT_LOADADDRESS'), 0)
+    image = os.path.join(d.getVar('B'), d.getVar('KERNEL_OUTPUT_DIR'), 'Image')
+    if not os.path.isfile(image):
+        bb.fatal('devctl-size-assert: %s was not built' % image)
+    # arm64 Image header (Documentation/arch/arm64/booting.rst): image_size,
+    # 64-bit little-endian, at offset 16; magic "ARM\x64" at offset 56.
+    with open(image, 'rb') as f:
+        header = f.read(64)
+    if len(header) < 64 or header[56:60] != b'ARM\x64':
+        bb.fatal('devctl-size-assert: %s has no arm64 Image header' % image)
+    image_size = struct.unpack_from('<Q', header, 16)[0]
+    file_size = os.path.getsize(image)
+    end = load + image_size
+    bb.plain('devctl-size-assert: Image is %d bytes, limit %d (CONFIG_SYS_BOOTM_LEN 0x%x)'
+             % (file_size, bootm_len, bootm_len))
+    bb.plain('devctl-size-assert: image_size is %d bytes; in memory 0x%x-0x%x, limit 0x%x'
+             % (image_size, load, end, end_limit))
+    if image_size == 0:
+        bb.fatal('devctl-size-assert: image_size in the header of %s is 0' % image)
+    if file_size > bootm_len:
+        bb.fatal('devctl-size-assert: Image is %d bytes, over CONFIG_SYS_BOOTM_LEN 0x%x (%d)'
+                 % (file_size, bootm_len, bootm_len))
+    if end >= end_limit:
+        bb.fatal('devctl-size-assert: kernel ends at 0x%x in memory, not below 0x%x'
+                 % (end, end_limit))
+}
+addtask devctl_size_assert after do_compile before do_install do_deploy

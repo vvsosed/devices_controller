@@ -68,6 +68,13 @@ DEVCTL_REQUIRED_CONFIG:orange-pi-zero-plus = ' \
     CONFIG_CMD_TFTPBOOT=y \
 '
 
+# --- Assertion: bootm's limit for the decompressed kernel --------------------
+# U-Boot's Kconfig default for arm64; neither the board defconfig nor
+# devctl-uboot.cfg sets it. The kernel is checked against
+# this same value at build time (DEVCTL_KERNEL_BOOTM_LEN, do_devctl_size_assert
+# in recipes-kernel/linux/linux-mainline_%.bbappend): change the two together.
+DEVCTL_REQUIRED_CONFIG:orange-pi-zero-plus += 'CONFIG_SYS_BOOTM_LEN=0x8000000'
+
 # --- Assertion: USB ports 2 and 3 are enabled in U-Boot's device tree --------
 # EHCI2, OHCI2, EHCI3, OHCI3: the ports on the 13-pin header.
 DEVCTL_UBOOT_OKAY_NODES ??= ""
