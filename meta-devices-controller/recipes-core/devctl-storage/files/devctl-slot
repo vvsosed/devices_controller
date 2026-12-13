@@ -85,6 +85,10 @@ rootdev() {
 
 partition() {
 	dir=$(root_dir) || exit 1
+	# Only a partition has its disk as parent; for a whole disk, .. would be
+	# the directory of all block devices.
+	[ "$(uevent_value "$dir/uevent" DEVTYPE)" = partition ] ||
+		die "the root device is not a partition"
 	# The disk is the parent of the root partition's sysfs directory; its
 	# subdirectories are the partitions of that disk and no other.
 	for sibling in "$dir"/../*/; do

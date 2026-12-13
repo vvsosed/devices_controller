@@ -22,19 +22,36 @@ log() {
 	echo "data-prepare: $*" >&2
 }
 
-# window: the first BLANK_BYTES (rounded up to whole blocks) of the device on
-# stdout; shorter than that if the device cannot be read in full
-window() {
-	dd if="$DEVICE" bs=$BLOCK count=$(((BLANK_BYTES + BLOCK - 1) / BLOCK)) 2> /dev/null
-}
-
-# is_blank: succeeds only if the whole window was read and is all zero
+# is_blank: succeeds only if ONE read of the window delivered every block of
+# it and none of the bytes was non-zero. dd reports on stderr how many blocks
+# it read and wrote; that report and the count of non-zero bytes come from the
+# same dd run (POSIX sh has no pipefail, so the report is the proof that the
+# stream was complete). A missing report, a read error or a short read all
+# fail the test.
 is_blank() {
-	want=$((((BLANK_BYTES + BLOCK - 1) / BLOCK) * BLOCK))
-	[ "$want" -gt 0 ] || return 1
-	got=$(window | wc -c) || return 1
-	[ $((got)) -eq "$want" ] || return 1
-	nonzero=$(window | tr -d '\000' | wc -c) || return 1
+	blocks=$(((BLANK_BYTES + BLOCK - 1) / BLOCK))
+	[ "$blocks" -gt 0 ] || return 1
+	result=$(
+		{
+			LC_ALL=C dd if="$DEVICE" bs=$BLOCK count=$blocks 2>&3 |
+				tr -d '\000' | wc -c
+		} 3>&1
+	) || return 1
+	nonzero=
+	records_in=no
+	records_out=no
+	while read -r line; do
+		case "$line" in
+			"$blocks+0 records in") records_in=yes ;;
+			"$blocks+0 records out") records_out=yes ;;
+			*[!0-9]* | "") ;;
+			*) nonzero=$line ;;
+		esac
+	done << EOF_RESULT
+$result
+EOF_RESULT
+	[ -n "$nonzero" ] || return 1
+	[ "$records_in" = yes ] && [ "$records_out" = yes ] || return 1
 	[ $((nonzero)) -eq 0 ]
 }
 

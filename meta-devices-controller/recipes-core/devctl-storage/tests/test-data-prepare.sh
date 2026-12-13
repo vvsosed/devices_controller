@@ -138,6 +138,46 @@ run "$DEV" "$MP"
 unset DEVCTL_BLANK_BYTES
 check "byte beyond the window is not looked at" "mkfs.ext4 mount" "$calls"
 
+# A read that comes up short partway, with all the bytes it did deliver zero,
+# must not be taken for a blank device (the decision comes from one dd run, so
+# the wrapper shortens the first and any later call). A dd wrapper on PATH
+# halves count= from the STUB_DD_SHORT_FROM-th call on; the real dd then reports the short read
+# honestly, as a failing USB transfer would.
+REAL_DD=$(command -v dd)
+cat > "$WORK/bin/dd" <<EOF2
+#!/bin/sh
+n=\$(cat "\$STUB_DD_COUNT" 2> /dev/null || echo 0)
+n=\$((n + 1))
+echo "\$n" > "\$STUB_DD_COUNT"
+if [ "\$n" -ge "\$STUB_DD_SHORT_FROM" ]; then
+	args=
+	for a in "\$@"; do
+		case "\$a" in
+			count=*) a=count=\$((\${a#count=} / 2)) ;;
+		esac
+		args="\$args \$a"
+	done
+	# shellcheck disable=SC2086
+	exec $REAL_DD \$args
+fi
+exec $REAL_DD "\$@"
+EOF2
+chmod +x "$WORK/bin/dd"
+export STUB_DD_COUNT="$WORK/dd-count"
+
+zeros "$DEV" 2097152
+for from in 1; do
+	: > "$STUB_DD_COUNT"
+	STUB_DD_SHORT_FROM=$from; export STUB_DD_SHORT_FROM
+	run "$DEV" "$MP"
+	check "read short from the dd call number $from: no mkfs" "e2fsck mount" "$calls"
+done
+unset STUB_DD_SHORT_FROM
+STUB_DD_SHORT_FROM=99; export STUB_DD_SHORT_FROM
+run "$DEV" "$MP"
+check "dd wrapper that never shortens: blank is formatted" "mkfs.ext4 mount" "$calls"
+unset STUB_DD_SHORT_FROM
+
 echo
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
