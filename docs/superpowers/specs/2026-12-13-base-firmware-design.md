@@ -1,7 +1,7 @@
 # Devices Controller — base firmware design
 
 Date: 2026-12-13
-Status: draft for approval
+Status: approved by the owner on 2026-12-13
 Revision 2: board corrected from Orange Pi Zero (H2+) to **Orange Pi Zero Plus
 (H5)** and checked against the vendor's product page.
 
