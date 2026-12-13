@@ -1,0 +1,54 @@
+# kas configuration for the Devices Controller firmware (Orange Pi Zero Plus).
+# Build with:   make build     (or ./scripts/kas-container build kas/devices-controller.yml)
+# Shell:        make shell
+#
+# Yocto 6.0 "wrynose": every layer on branch wrynose, bitbake on its matching
+# branch 2.18. kas/devices-controller.lock.yml (written by
+# `./scripts/kas-container lock kas/devices-controller.yml`) pins each
+# repository to a commit and is picked up automatically.
+header:
+  version: 19
+distro: devctl
+machine: orange-pi-zero-plus
+target:
+  - devices-controller-image
+  - devices-controller-update
+repos:
+  meta-devices-controller:
+    layers:
+      meta-devices-controller:
+  bitbake:                      # key must be exactly "bitbake": oe-core looks for ../bitbake
+    url: https://git.openembedded.org/bitbake
+    branch: "2.18"
+    layers: {}
+  openembedded-core:
+    url: https://git.openembedded.org/openembedded-core
+    branch: wrynose
+    layers:
+      meta:
+  meta-yocto:
+    url: https://git.yoctoproject.org/meta-yocto
+    branch: wrynose
+    layers:
+      meta-poky:
+  meta-openembedded:
+    url: https://github.com/openembedded/meta-openembedded
+    branch: wrynose
+    layers:
+      meta-oe:
+      meta-python:
+  meta-arm:
+    url: https://git.yoctoproject.org/meta-arm
+    branch: wrynose
+    layers:
+      meta-arm:
+      meta-arm-toolchain:
+  meta-sunxi:
+    url: https://github.com/linux-sunxi/meta-sunxi
+    branch: wrynose
+  meta-swupdate:
+    url: https://github.com/sbabic/meta-swupdate
+    branch: wrynose
+local_conf_header:
+  devctl-build: |
+    INHERIT += "rm_work"

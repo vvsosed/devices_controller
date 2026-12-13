@@ -1,0 +1,26 @@
+# ---- Yocto / kas build outputs ----
+/build/
+/downloads/
+/sstate-cache/
+.kas*
+
+# ---- Upstream repositories checked out by kas (pinned in kas/devices-controller.lock.yml) ----
+/bitbake/
+/openembedded-core/
+/meta-yocto/
+/meta-openembedded/
+/meta-arm/
+/meta-sunxi/
+/meta-swupdate/
+
+# ---- Secrets: development signing keys (never commit) ----
+meta-devices-controller/files/keys/
+
+# ---- Secrets: build-time Wi-Fi credentials (never commit; the .example is tracked) ----
+meta-devices-controller/recipes-connectivity/devctl-network/files/wifi-credentials.env
+
+# ---- Implementation scratch area (not source) ----
+.superpowers/
+
+# ---- Python bytecode: bitbake writes it when it imports the layer's lib/ ----
+__pycache__/
