@@ -1,0 +1,65 @@
+#!/bin/sh
+# data-prepare <device> <mountpoint>: make /data usable, then mount it.
+#
+# If the first DEVCTL_BLANK_BYTES of the device (default 1048576, rounded up
+# to a multiple of 4096) were read in full and every byte is zero, the disk
+# holds no filesystem (this is what provisioning leaves): create ext4 labelled
+# "data". Anything else, including a device that cannot be read or yields
+# fewer bytes than the window, is never formatted: it is checked with
+# e2fsck -p (the result is logged and never decides) and mounted.
+# Exit 0 only when the filesystem is mounted.
+#
+# Runs before systemd and udev. Tools: BusyBox mkdir, dd, tr, wc, mount and
+# e2fsprogs mkfs.ext4, e2fsck.
+set -u
+
+DEVICE=${1-}
+MOUNTPOINT=${2-}
+BLANK_BYTES=${DEVCTL_BLANK_BYTES:-1048576}
+BLOCK=4096
+
+log() {
+	echo "data-prepare: $*" >&2
+}
+
+# window: the first BLANK_BYTES (rounded up to whole blocks) of the device on
+# stdout; shorter than that if the device cannot be read in full
+window() {
+	dd if="$DEVICE" bs=$BLOCK count=$(((BLANK_BYTES + BLOCK - 1) / BLOCK)) 2> /dev/null
+}
+
+# is_blank: succeeds only if the whole window was read and is all zero
+is_blank() {
+	want=$((((BLANK_BYTES + BLOCK - 1) / BLOCK) * BLOCK))
+	[ "$want" -gt 0 ] || return 1
+	got=$(window | wc -c) || return 1
+	[ $((got)) -eq "$want" ] || return 1
+	nonzero=$(window | tr -d '\000' | wc -c) || return 1
+	[ $((nonzero)) -eq 0 ]
+}
+
+if [ -z "$DEVICE" ] || [ -z "$MOUNTPOINT" ]; then
+	log "usage: data-prepare <device> <mountpoint>"
+	exit 1
+fi
+if [ ! -e "$DEVICE" ]; then
+	log "$DEVICE does not exist"
+	exit 1
+fi
+
+if is_blank; then
+	log "$DEVICE is blank: creating the filesystem"
+	mkfs.ext4 -q -F -L data "$DEVICE" || {
+		log "mkfs.ext4 failed"
+		exit 1
+	}
+else
+	e2fsck -p "$DEVICE" > /dev/null 2>&1
+	log "e2fsck -p $DEVICE exited with $?"
+fi
+
+mkdir -p "$MOUNTPOINT" || exit 1
+mount -t ext4 "$DEVICE" "$MOUNTPOINT" || {
+	log "cannot mount $DEVICE on $MOUNTPOINT"
+	exit 1
+}

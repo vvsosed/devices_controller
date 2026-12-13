@@ -1,0 +1,121 @@
+#!/bin/sh
+# devctl-slot: which A/B slot is running, and where its partitions are.
+#
+#   devctl-slot running           A or B, from the devctl.slot= kernel argument
+#   devctl-slot other             the other letter
+#   devctl-slot rootdev           device node of the mounted /
+#   devctl-slot partition <name>  node of the partition with that GPT name on
+#                                 the same disk as rootdev
+#
+# Runs before udev: it reads /proc and sysfs only, never a device node (nodes
+# are only named, not opened), and never uses a fixed disk node. Only POSIX sh
+# and shell builtins.
+# Seams for tests: DEVCTL_CMDLINE, DEVCTL_MOUNTINFO, DEVCTL_SYS, DEVCTL_DEV.
+set -u
+
+CMDLINE=${DEVCTL_CMDLINE:-/proc/cmdline}
+MOUNTINFO=${DEVCTL_MOUNTINFO:-/proc/self/mountinfo}
+SYS=${DEVCTL_SYS:-/sys}
+DEV=${DEVCTL_DEV:-/dev}
+
+die() {
+	echo "devctl-slot: $*" >&2
+	exit 1
+}
+
+running_slot() {
+	line=
+	read -r line < "$CMDLINE" || [ -n "$line" ] || die "cannot read $CMDLINE"
+	slot=
+	set -f
+	# shellcheck disable=SC2086 # split the command line into words
+	set -- $line
+	set +f
+	for word in "$@"; do
+		case "$word" in
+			devctl.slot=*) slot=${word#devctl.slot=} ;;
+		esac
+	done
+	case "$slot" in
+		A | B) echo "$slot" ;;
+		"") die "no devctl.slot= on the kernel command line" ;;
+		*) die "devctl.slot=$slot is neither A nor B" ;;
+	esac
+}
+
+# root_majmin: major:minor of the filesystem mounted on / (the last one listed)
+root_majmin() {
+	found=
+	while read -r _id _parent majmin _root mountpoint _rest; do
+		if [ "$mountpoint" = "/" ]; then
+			found=$majmin
+		fi
+	done < "$MOUNTINFO"
+	[ -n "$found" ] || die "no root filesystem in $MOUNTINFO"
+	echo "$found"
+}
+
+# uevent_value <uevent file> <key>: the value of KEY=value, empty if absent
+uevent_value() {
+	[ -r "$1" ] || return 0
+	while read -r entry; do
+		case "$entry" in
+			"$2="*)
+				echo "${entry#"$2="}"
+				return 0
+				;;
+		esac
+	done < "$1"
+}
+
+# root_dir: the sysfs directory of the root device
+root_dir() {
+	majmin=$(root_majmin) || exit 1
+	dir=$SYS/dev/block/$majmin
+	[ -d "$dir" ] || die "root device $majmin is not in sysfs"
+	echo "$dir"
+}
+
+rootdev() {
+	dir=$(root_dir) || exit 1
+	name=$(uevent_value "$dir/uevent" DEVNAME)
+	[ -n "$name" ] || die "no DEVNAME for the root device"
+	echo "$DEV/$name"
+}
+
+partition() {
+	dir=$(root_dir) || exit 1
+	# The disk is the parent of the root partition's sysfs directory; its
+	# subdirectories are the partitions of that disk and no other.
+	for sibling in "$dir"/../*/; do
+		[ "$(uevent_value "${sibling}uevent" PARTNAME)" = "$1" ] || continue
+		name=$(uevent_value "${sibling}uevent" DEVNAME)
+		[ -n "$name" ] || continue
+		echo "$DEV/$name"
+		return 0
+	done
+	die "no partition named $1 on the root disk"
+}
+
+case "${1-}" in
+	running)
+		running_slot
+		;;
+	other)
+		case "$(running_slot)" in
+			A) echo B ;;
+			B) echo A ;;
+			*) exit 1 ;;
+		esac
+		;;
+	rootdev)
+		rootdev
+		;;
+	partition)
+		[ $# -eq 2 ] && [ -n "$2" ] || die "usage: devctl-slot partition <gpt-name>"
+		partition "$2"
+		;;
+	*)
+		die "usage: devctl-slot running|other|rootdev|partition <gpt-name>"
+		;;
+esac
