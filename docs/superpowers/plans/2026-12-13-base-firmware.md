@@ -40,7 +40,13 @@
 
 ## Working rules for every task
 
-**Commands.** `KAS` below means `./scripts/kas-container shell kas/devices-controller.yml -c`. Example: `$KAS 'bitbake u-boot'`. Deployed files land in `build/tmp/deploy/images/orange-pi-zero-plus/` (called `$DEPLOY`). The first build compiles a toolchain and takes one to several hours.
+**Commands.** `KAS` below stands for this command, written out in full each time (zsh does not split a `$KAS` variable into words):
+
+```
+DL_DIR=$PWD/downloads SSTATE_DIR=$PWD/sstate-cache ./scripts/kas-container shell kas/devices-controller.yml -c '<command>'
+```
+
+Example: `$KAS 'bitbake u-boot'` is that line with `bitbake u-boot` as the command. The two variables are required: without them downloads and the shared build cache land inside `build/`, `make build` rebuilds everything, and `make clean` deletes them. Deployed files land in `build/tmp/deploy/images/orange-pi-zero-plus/` (called `$DEPLOY`). The first build compiles a toolchain and takes one to several hours.
 
 **Host tests.** `make test` runs every `meta-devices-controller/**/tests/test-*.sh`, the Python unit tests under `meta-devices-controller/lib`, and `scripts/lint-layer.sh`. Shell tests follow the template's pattern: `set -eu`, a temp dir, a `check <description> <expected> <actual>` helper, stub executables on `PATH` that log each call, and environment-variable seams for every path the script touches. Model: `../vacuum_pump_controller/meta-vacuum-pump/recipes-core/vpc-data-resize/tests/test-grow-data-partition.sh`. Scripts target BusyBox `ash`: POSIX sh only.
 
