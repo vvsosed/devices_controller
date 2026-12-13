@@ -6,12 +6,21 @@
 # This is a model of the logic under POSIX sh, not U-Boot. The file's values
 # are loaded as shell variables and run with eval; every U-Boot command they
 # call is a shell function (a stub) that logs the call and answers as the
-# scenario says. U-Boot's hush parser differs from sh: for example, an "if"
-# without "else" whose condition fails returns that failure in hush and 0 in
-# sh, and hush expands variables by re-parsing the whole command. A passing
-# model therefore does not prove that the board behaves the same; the bench
-# runbook is the real check. Where U-Boot behaviour matters to the logic, the
-# stubs follow the U-Boot v2026.01 source (the files are named at each stub).
+# scenario says. U-Boot's hush parser differs from sh. Where the difference
+# matters here, the model covers it as follows:
+# - An "if" without "else" whose condition fails returns that failure in hush
+#   and 0 in sh. Not modelled: test-uboot-env.sh checks that every if has an
+#   else.
+# - hush expands a variable by rebuilding the command as text and parsing it
+#   again. A value with an odd number of single quotes leaves one open: hush
+#   prints "syntax error", does not run the command, and reports the status
+#   of the command before it. Modelled (see "Re-parsing" below). Other
+#   characters that mean something to the parser (", \, #) in a variable's
+#   value, and an even number of single quotes, are not modelled.
+# A passing model therefore does not prove that the board behaves the same;
+# the bench runbook is the real check. Where U-Boot behaviour matters to the
+# logic, the stubs follow the U-Boot v2026.01 source (the files are named at
+# each stub).
 #
 # Inside the model PATH is an empty directory, so a U-Boot command without a
 # stub fails as "not found"; every scenario checks that none did.
@@ -155,9 +164,15 @@ spell_sized_commands() {
 }
 
 uboot_eval() {
-	# uboot_eval <command line>: runs it as U-Boot would (here: as sh code)
-	eval "$(spell_sized_commands "$1")"
+	# uboot_eval <command line> [<status>]: runs it as U-Boot would (here: as
+	# sh code). Its first command finds <status> (default 0) as the status of
+	# the command before it: hush's last_return_code, which sh keeps in $?.
+	_ue_text=$(spell_sized_commands "$1")
+	_status_is "${2:-0}"
+	eval "$_ue_text"
 }
+
+_status_is() { return "$1"; }
 
 load_default_env() {
 	# Every name=value line of the file. An empty value is dropped, as
@@ -221,23 +236,52 @@ part_start() {
 	esac
 }
 
+put_bytes() {
+	# put_bytes <address> <32-bit value> <n>: writes the first <n> bytes of
+	# the value (little-endian: its low bytes) to the word at <address>; the
+	# other bytes keep what the word held
+	[ "$3" -gt 0 ] || return 0
+	if [ "$3" -ge 4 ]; then
+		mem_put "$1" "$2"
+		return
+	fi
+	_mask=$(((1 << (8 * $3)) - 1))
+	mem_put "$1" $((($(mem_get "$1") & ~_mask & 0xffffffff) | ($2 & _mask)))
+}
+
 receive_file() {
 	# receive_file <address>: the scenario's file arrives at <address>: its
-	# first two 32-bit words (STUB_FILE_W0, STUB_FILE_W1, little-endian
-	# values) and its size in bytes (STUB_FILE_SIZE)
+	# size in bytes is STUB_FILE_SIZE, its first two 32-bit words (as
+	# little-endian values) STUB_FILE_W0 and STUB_FILE_W1. Only the file's
+	# bytes are written (common/xyzModem.c cuts the last Y-modem block to the
+	# size the sender announced; TFTP writes what it receives), so past the
+	# end of a file shorter than 8 bytes memory keeps what it held.
 	_at=$(hextoul "$1")
-	mem_put "$_at" "$STUB_FILE_W0"
-	mem_put "$((_at + 4))" "$STUB_FILE_W1"
+	put_bytes "$_at" "$STUB_FILE_W0" "$STUB_FILE_SIZE"
+	put_bytes "$((_at + 4))" "$STUB_FILE_W1" "$((STUB_FILE_SIZE - 4))"
 	LOADED_AT=$_at
 	LOADED_SIZE=$STUB_FILE_SIZE
 	setenv filesize "$(printf '%x' "$STUB_FILE_SIZE")"
+}
+
+clobber_loaded() {
+	# clobber_loaded <address> <bytes>: a write over any part of the received
+	# file means memory no longer holds that file
+	if [ -n "$LOADED_AT" ] && [ "$1" -lt $((LOADED_AT + LOADED_SIZE)) ] &&
+		[ "$LOADED_AT" -lt $(($1 + $2)) ]; then
+		LOADED_AT=
+	fi
 }
 
 # --- Stubs: shell-level commands ---------------------------------------------
 
 # common/cli.c do_run(): runs each named variable in turn; stops at the first
 # that fails and returns its status; a name that is not defined fails.
-run() {
+_stub_run() {
+	# Each body starts with last_return_code as it was: the first with the
+	# status of the command before "run", the next with 0 (the body before it
+	# succeeded).
+	_run_status=$PREV_STATUS
 	[ $# -gt 0 ] || return 1
 	for _run_name in "$@"; do
 		case $_run_name in
@@ -249,13 +293,14 @@ run() {
 		fi
 		eval "_run_body=\$$_run_name"
 		# shellcheck disable=SC2154 # _run_body is set by the eval above
-		uboot_eval "$_run_body" || return $?
+		uboot_eval "$_run_body" "$_run_status" || return $?
+		_run_status=0
 	done
 }
 
 # env/common.c env_do_env_set(): no value deletes the variable (no error if
 # it did not exist); several values are joined with single spaces.
-setenv() {
+_stub_setenv() {
 	[ $# -gt 0 ] || return 0
 	_name=$1
 	shift
@@ -272,7 +317,7 @@ setenv() {
 # cmd/test.c do_test(), for the forms the file uses: fewer than two
 # arguments is false; = and != compare strings; -eq and the other number
 # tests compare simple_strtol(s, NULL, 0) values.
-test() {
+_stub_test() {
 	if [ $# -lt 2 ]; then
 		return 1
 	fi
@@ -307,7 +352,7 @@ test() {
 # made only of decimal digits is the input size, not part of the message
 # (size 0 fails), and a longer line is cut to that size; an empty line
 # deletes the variable. The line typed is STUB_ASK_INPUT.
-askenv() {
+_stub_askenv() {
 	log_call "askenv $*" || return 1
 	_name=$1
 	eval "_last=\${$#}"
@@ -330,12 +375,12 @@ askenv() {
 # Numbers are hex (hextoul); *<addr> reads memory, 32 bits for .l, which is
 # also the default size; the result is stored in hex without 0x
 # (env_set_hex, "%lx").
-setexpr() {
+_stub_setexpr() {
 	log_call "setexpr $*" || return 1
 	expr_set "$@"
 }
 
-setexpr_l() {
+_stub_setexpr_l() {
 	log_call "setexpr.l $*" || return 1
 	expr_set "$@"
 }
@@ -370,9 +415,11 @@ expr_set() {
 	setenv "$1" "$(printf '%x' "$_r")"
 }
 
-# cmd/mem.c do_mem_mw(): "mw.b <addr> <value> <count>" fills <count> bytes.
-# Only a zero fill is modelled; it overwrites any received file it overlaps.
-mw_b() {
+# cmd/mem.c do_mem_mw(): "mw.b|mw.l <addr> <value> <count>" fills <count>
+# bytes or 32-bit words; the count is hex. Only a zero fill is modelled. It
+# overwrites any received file it overlaps; mw.l also clears the words in the
+# model's memory, which mw.b, used only far from the image, does not.
+_stub_mw_b() {
 	log_call "mw.b $*" || return 1
 	if [ $# -ne 3 ] || [ "$(hextoul "$2")" -ne 0 ]; then
 		model_error "mw.b: only a zero fill with a count is modelled: mw.b $*"
@@ -380,10 +427,23 @@ mw_b() {
 	fi
 	ZEROED_AT=$(hextoul "$1")
 	ZEROED_LEN=$(hextoul "$3")
-	if [ -n "$LOADED_AT" ] && [ "$ZEROED_AT" -lt $((LOADED_AT + LOADED_SIZE)) ] &&
-		[ "$LOADED_AT" -lt $((ZEROED_AT + ZEROED_LEN)) ]; then
-		LOADED_AT=
+	clobber_loaded "$ZEROED_AT" "$ZEROED_LEN"
+}
+
+_stub_mw_l() {
+	log_call "mw.l $*" || return 1
+	if [ $# -ne 3 ] || [ "$(hextoul "$2")" -ne 0 ] || [ "$(hextoul "$3")" -gt 16 ]; then
+		model_error "mw.l: only a zero fill of at most 16 words is modelled: mw.l $*"
+		return 1
 	fi
+	_ma=$(hextoul "$1")
+	_mn=$(hextoul "$3")
+	clobber_loaded "$_ma" $((_mn * 4))
+	while [ "$_mn" -gt 0 ]; do
+		mem_put "$_ma" 0
+		_ma=$((_ma + 4))
+		_mn=$((_mn - 1))
+	done
 }
 
 # --- Stubs: disks and boot ---------------------------------------------------
@@ -395,7 +455,7 @@ mw_b() {
 # <cnt>" writes <cnt> 512-byte blocks to the current device; its log line
 # says which device and what data: the received file (image), the
 # zero-filled buffer (zeros) or anything else (memory).
-usb() {
+_stub_usb() {
 	case $1 in
 		start | reset)
 			log_call "usb $*" || return 1
@@ -438,7 +498,7 @@ usb() {
 # cmd/part.c do_part_info(), do_part_uuid(): "part number" sets 0x<n>,
 # "part start" the start block in hex without 0x (LBAF), "part uuid" the
 # partition's UUID; a missing device or partition fails and sets nothing.
-part() {
+_stub_part() {
 	log_call "part $*" || return 1
 	case $1 in
 		number | start)
@@ -464,7 +524,7 @@ part() {
 
 # cmd/gpt.c do_gpt(), gpt_default(): "gpt write <if> <dev> <list>" writes the
 # table and re-reads it (part_init), so the new partitions are found at once.
-gpt() {
+_stub_gpt() {
 	log_call "gpt $*" || return 1
 	if [ "$1" != write ] || [ "$2" != usb ] || [ $# -ne 4 ]; then
 		model_error "gpt: not modelled: gpt $*"
@@ -486,7 +546,7 @@ gpt() {
 
 # sqfsload usb <dev>:<part> <addr> <file>: reads the file out of a SquashFS
 # partition. Here it succeeds when STUB_LOADABLE lists "<dev>:<name>".
-sqfsload() {
+_stub_sqfsload() {
 	log_call "sqfsload $*" || return 1
 	_dev=$(hextoul "${2%%:*}")
 	_k=$(hextoul "${2#*:}")
@@ -501,7 +561,7 @@ sqfsload() {
 # bootm: a kernel that starts never returns, so the model ends the scenario
 # there. STUB_BOOTM_FAILS lists slot letters whose kernel does not start;
 # bootm then returns 1.
-bootm() {
+_stub_bootm() {
 	log_call "bootm $* bootargs=${bootargs-}" || return 1
 	_slot=${bootargs-}
 	_slot=${_slot#*devctl.slot=}
@@ -513,7 +573,7 @@ bootm() {
 }
 
 # saveenv: logged with the slot state it saves.
-saveenv() {
+_stub_saveenv() {
 	log_call "saveenv devctl_slot=${devctl_slot-} upgrade_available=${upgrade_available-} bootcount=${bootcount-}"
 }
 
@@ -522,7 +582,7 @@ saveenv() {
 # cmd/load.c do_load_serial_bin(), load_serial_ymodem(): on success the file
 # is at <addr> and filesize is its size in hex; an aborted transfer returns 1
 # and leaves filesize as it was.
-loady() {
+_stub_loady() {
 	log_call "loady $*" || {
 		echo "## Binary (ymodem) download aborted"
 		return 1
@@ -536,7 +596,7 @@ loady() {
 # replaces serverip. Then, unless autoload is set to a value that does not
 # start with 1, y, Y, t or T, dhcp fetches a boot file by TFTP, which in this
 # model fails, as it does when the server has no such file.
-dhcp() {
+_stub_dhcp() {
 	log_call "dhcp $*" || return 1
 	[ -z "${STUB_DHCP_NEXT_SERVER-}" ] || serverip=$STUB_DHCP_NEXT_SERVER
 	if [ -n "${autoload+set}" ]; then
@@ -551,7 +611,7 @@ dhcp() {
 
 # cmd/net.c, net/net.c net_loop(): needs serverip; on success the file is at
 # <addr> and filesize is its size. Only STUB_TFTP_SERVER has STUB_TFTP_FILE.
-tftpboot() {
+_stub_tftpboot() {
 	log_call "tftpboot $* server=${serverip-}" || return 1
 	if [ -z "${serverip-}" ]; then
 		echo "*** ERROR: serverip not set"
@@ -565,7 +625,7 @@ tftpboot() {
 }
 
 # cmd/sf.c: "sf probe" selects the flash; update, write and erase need it.
-sf() {
+_stub_sf() {
 	log_call "sf $*" || return 1
 	case $1 in
 		probe) SF_PROBED=yes ;;
@@ -573,6 +633,50 @@ sf() {
 		*) model_error "sf: not modelled: sf $*" ;;
 	esac
 }
+
+# --- Re-parsing --------------------------------------------------------------
+# common/cli_hush.c run_pipe_real(), make_string(), parse_stream(),
+# parse_stream_outer(): a command whose words expanded a variable is rebuilt
+# as text, each quoted word put in '...' and each value inserted as it is,
+# and parsed again. If that text leaves a single quote open, the parser
+# prints "syntax error" and runs nothing, run_pipe_real() ignores that, and
+# the command reports last_return_code: the status of the command before it.
+# The file's text has no single quote (test-uboot-env.sh checks that), so any
+# single quote in a command's words came from a variable, and the rebuilt
+# text leaves one open exactly when the words hold an odd number of them.
+# Each U-Boot command below is a wrapper that does this, then calls its stub.
+# An even number (other than none) is a model error: hush would then run the
+# command with different words, which the model does not follow.
+STUBS="run setenv test askenv setexpr setexpr_l mw_b mw_l usb part gpt sqfsload bootm saveenv loady dhcp tftpboot sf"
+
+reparse_fails() {
+	# reparse_fails <word>...: true, after printing what hush prints, when
+	# hush cannot parse the rebuilt command
+	_rq=$*
+	_rn=0
+	while :; do
+		case $_rq in
+			*"'"*) _rq=${_rq#*"'"}; _rn=$((_rn + 1)) ;;
+			*) break ;;
+		esac
+	done
+	[ "$_rn" -gt 0 ] || return 1
+	if [ $((_rn % 2)) -eq 0 ]; then
+		model_error "an even number of single quotes from a variable is not modelled: $*"
+		return 1
+	fi
+	echo "syntax error"
+}
+
+for _c in $STUBS; do
+	# PREV_STATUS: $? on entry, which sh, like hush, leaves as the status of
+	# the command before
+	eval "$_c() {
+		PREV_STATUS=\$?
+		if reparse_fails \"\$@\"; then return \"\$PREV_STATUS\"; fi
+		_stub_$_c \"\$@\"
+	}"
+done
 
 # =============================================================================
 # Running a scenario
@@ -598,7 +702,7 @@ model() {
 		ZEROED_LEN=0
 		load_default_env
 		for _kv in $ENV_SET; do
-			setenv "${_kv%%=*}" "${_kv#*=}"
+			_stub_setenv "${_kv%%=*}" "${_kv#*=}"
 		done
 		# shellcheck disable=SC2123 # on purpose: no host command may run
 		PATH=$WORK/no-commands
@@ -698,6 +802,13 @@ reset_scenario() {
 	STUB_DHCP_NEXT_SERVER=
 	STUB_TFTP_SERVER=$SERVER
 	STUB_TFTP_FILE=$IMAGE_FILE
+	unset "MEM_$((IMG))" "MEM_$((IMG + 4))"
+}
+
+buffer_holds() {
+	# buffer_holds <w0> <w1>: the download buffer still holds the first two
+	# 32-bit words of a file received earlier in the same session
+	eval "MEM_$((IMG))=\$1; MEM_$((IMG + 4))=\$2"
 }
 
 # --- Boot: bootcmd and altbootcmd --------------------------------------------
@@ -794,6 +905,24 @@ model 'run bootcmd'
 boot_is "the SSD is USB disk 1: slot A of disk 1 is booted" \
 	"$(lines "$(load_line 1 1)" "$(boot_line 1 1 A)")"
 
+# A single quote in a slot variable: these are set by U-Boot and by the
+# update tooling, but can be typed. hush cannot parse the command that uses
+# it; the boot still picks a slot and writes no disk or flash.
+reset_scenario
+ENV_SET="devctl_slot=B'"
+model 'run bootcmd'
+boot_is "a single quote in devctl_slot: slot A is booted, nothing saved" \
+	"$(lines "$(load_line 0 1)" "$(boot_line 0 1 A)")"
+check "a single quote in devctl_slot: hush could not parse a command" "yes" "$(shows 'syntax error')"
+
+reset_scenario
+ENV_SET="devctl_slot=B upgrade_available=1' bootcount=1"
+STUB_LOADABLE="0:rootfs_a"
+model 'run bootcmd'
+boot_is "a single quote in upgrade_available, slot B fails: A is booted, nothing saved" \
+	"$(lines "$(load_line 0 2)" "$(load_line 0 1)" "$(boot_line 0 1 A)")"
+check "a single quote in upgrade_available: hush could not parse a command" "yes" "$(shows 'syntax error')"
+
 # --- Provisioning ------------------------------------------------------------
 SSD_WRITES=$(lines \
 	"gpt write usb 0 $GPT_LIST" \
@@ -870,6 +999,19 @@ STUB_FAIL_CMD=askenv
 model 'run provision_ssd'
 refused "provision_ssd, ERASE left from before, askenv fails" provision_ssd "Not confirmed"
 
+# hush re-parses the test with the answer in it. "don't" leaves a single
+# quote open: "syntax error", the test does not run, and the if sees the
+# status of the command before it.
+for cmd in provision_ssd provision_ssd_net; do
+	reset_scenario
+	ENV_SET="serverip=$SERVER"
+	STUB_ASK_INPUT="don't"
+	model "run $cmd"
+	refused "$cmd, \"don't\" typed" "$cmd" "Not confirmed"
+	check "$cmd, \"don't\" typed: hush could not parse the test" "yes" "$(shows 'syntax error')"
+	check "$cmd, \"don't\" typed: nothing received" "" "$(calls loady dhcp tftpboot)"
+done
+
 reset_scenario
 STUB_USB_DISKS=0
 model 'run provision_ssd'
@@ -907,15 +1049,54 @@ refused "provision_ssd, image larger than a slot" provision_ssd "larger than a 3
 reset_scenario
 ENV_SET="filesize=2800000"
 STUB_FAIL_CMD=loady
-eval "MEM_$((IMG))=\$SQUASHFS_MAGIC"
+buffer_holds "$SQUASHFS_MAGIC" $((0x412))
 model 'run provision_ssd'
-unset "MEM_$((IMG))"
 refused "provision_ssd, transfer aborted" provision_ssd "download aborted"
+
+# The first 3 bytes of a SquashFS image arrive where an earlier transfer left
+# a whole one: unless the buffer is cleared first, the earlier 4th byte
+# completes the magic.
+for cmd in provision_ssd provision_ssd_net; do
+	reset_scenario
+	ENV_SET="serverip=$SERVER"
+	buffer_holds "$SQUASHFS_MAGIC" $((0x412))
+	STUB_FILE_SIZE=3
+	model "run $cmd"
+	refused "$cmd, 3-byte file over an earlier image" "$cmd" "Not a SquashFS image"
+done
+
+# devctl_baud is typed when 1.5 Mbaud fails, devctl_image to fetch another
+# file. With a single quote in it hush cannot parse the receive: nothing
+# arrives, the receive reports the status before it (0), and filesize still
+# names the earlier file. Only a cleared buffer stops the write.
+reset_scenario
+ENV_SET="filesize=2800000 devctl_baud=115200'"
+buffer_holds "$SQUASHFS_MAGIC" $((0x412))
+model 'run provision_ssd'
+refused "provision_ssd, a single quote in devctl_baud, earlier image in memory" provision_ssd \
+	"Not a SquashFS image"
+check "provision_ssd, a single quote in devctl_baud: hush could not parse loady" "yes" \
+	"$(shows 'syntax error')"
+
+reset_scenario
+ENV_SET="serverip=$SERVER filesize=2800000 devctl_image=other'.squashfs"
+buffer_holds "$SQUASHFS_MAGIC" $((0x412))
+model 'run provision_ssd_net'
+refused "provision_ssd_net, a single quote in devctl_image, earlier image in memory" provision_ssd_net \
+	"Not a SquashFS image"
+check "provision_ssd_net, a single quote in devctl_image: hush could not parse tftpboot" "yes" \
+	"$(shows 'syntax error')"
 
 reset_scenario
 model 'run provision_ssd_net'
 refused "provision_ssd_net, serverip not set" provision_ssd_net "serverip"
 check "provision_ssd_net, serverip not set: not asked to confirm" "0" "$(count askenv)"
+
+reset_scenario
+ENV_SET="serverip=$SERVER'"
+model 'run provision_ssd_net'
+refused "provision_ssd_net, a single quote in serverip" provision_ssd_net "Set serverip"
+check "provision_ssd_net, a single quote in serverip: not asked to confirm" "0" "$(count askenv)"
 
 reset_scenario
 ENV_SET="serverip=$SERVER"
@@ -1005,6 +1186,27 @@ uboot_file
 STUB_FAIL_CMD=loady
 model 'run devctl_flash_uboot'
 refused "devctl_flash_uboot, transfer aborted" devctl_flash_uboot "download aborted"
+
+# The first 7 bytes of a U-Boot image arrive where an earlier transfer left a
+# whole one: unless the buffer is cleared first, the earlier 8th byte
+# completes "eGON".
+reset_scenario
+uboot_file
+buffer_holds $((0xea000016)) "$EGON"
+STUB_FILE_SIZE=7
+model 'run devctl_flash_uboot'
+refused "devctl_flash_uboot, 7-byte file over an earlier U-Boot" devctl_flash_uboot \
+	"No Allwinner boot header"
+check "devctl_flash_uboot, 7-byte file over an earlier U-Boot: no sf command" "0" "$(count sf)"
+
+reset_scenario
+uboot_file
+ENV_SET="filesize=cf785 devctl_baud=115200'"
+buffer_holds $((0xea000016)) "$EGON"
+model 'run devctl_flash_uboot'
+refused "devctl_flash_uboot, a single quote in devctl_baud, earlier U-Boot in memory" \
+	devctl_flash_uboot "No Allwinner boot header"
+check "devctl_flash_uboot, a single quote in devctl_baud: no sf command" "0" "$(count sf)"
 
 fail_each_call devctl_flash_uboot "$WORK/devctl_flash_uboot.log" uboot_file
 

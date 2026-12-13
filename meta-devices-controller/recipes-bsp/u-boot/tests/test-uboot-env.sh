@@ -165,6 +165,10 @@ check "every line is blank, a # comment or name=value" "" "$bad"
 # The build joins a line that ends in a backslash with the next one.
 bad=$(grep -n '\\$' "$ENV_FILE" || true)
 check "no line ends in a backslash" "" "$bad"
+# test-uboot-env-flow.sh takes any single quote in a command's words to have
+# come from a variable, which holds only while the file's text has none.
+bad=$(awk -v q="'" '!/^#/ && index($0, q) { print NR }' "$ENV_FILE" | tr '\n' ' ' | sed 's/ $//')
+check "no value contains a single quote" "" "$bad"
 
 # --- Every contract name is defined exactly once -----------------------------
 for name in $CONTRACT_NAMES; do
@@ -194,6 +198,8 @@ check "devctl_zero_addr is 0x40000000" "0x40000000" "$(value_of devctl_zero_addr
 
 # The 16 MiB that devctl_prov_write zero-fills must end at or below the
 # address where the image is received, so it can never overlap the image.
+# (That the buffer's own DRAM is free is not checked here: it holds because
+# TF-A's sun50i_a64 platform keeps BL31 in SRAM A2; see the file's comment.)
 zero_addr=$(value_of devctl_zero_addr)
 img_addr=$(value_of devctl_img_addr)
 below=no
@@ -261,6 +267,71 @@ check "devctl_flash_uboot: the eGON signature check (4E4F4765) comes before sf u
 check "devctl_flash_uboot: the size check (180000) comes before sf update" "yes" \
 	"$(in_order "$flash_uboot" 180000 'sf update')"
 
+# The checks read the first 8 bytes of the download buffer, and a transfer
+# writes only the bytes it receives. So every receive directly follows a
+# clear of those bytes: a short file, or a receive that did not run, is then
+# judged on zeros and not on a file received earlier.
+# shellcheck disable=SC2016 # U-Boot text, not expanded here
+CLEAR='mw.l ${devctl_img_addr} 0 2 && '
+uncleared=$(awk -v clear="$CLEAR" '
+	function count(s, t,   c, p) {
+		c = 0
+		while ((p = index(s, t)) > 0) { c++; s = substr(s, p + length(t)) }
+		return c
+	}
+	/^[A-Za-z_][A-Za-z0-9_]*=/ {
+		i = index($0, "=")
+		v = substr($0, i + 1)
+		n = count(v, "loady ") + count(v, "tftpboot ")
+		m = count(v, clear "loady ${devctl_img_addr} ") + count(v, clear "tftpboot ${devctl_img_addr} ")
+		if (n != m) print substr($0, 1, i - 1)
+	}' "$ENV_FILE" | words)
+check "every loady and tftpboot directly follows '$CLEAR'" "" "$uncleared"
+check "the receives are in provision_ssd, provision_ssd_net and devctl_flash_uboot" \
+	"devctl_flash_uboot provision_ssd provision_ssd_net" \
+	"$(echo "$(names_containing 'loady ') $(names_containing 'tftpboot ')" | words)"
+
+# --- Values a person types: a test that cannot be parsed is a refusal --------
+# hush runs a command that expands a variable by rebuilding it as text, each
+# quoted word put in '...' and the value inserted as typed, and parsing that
+# again (cli_hush.c run_pipe_real, make_string). A value with an odd number of
+# single quotes, such as don't, leaves a quote open: "syntax error", the test
+# does not run, and it reports the status of the command before it. So every
+# test of a typed value directly follows a command that fails.
+TYPED_VALUES="devctl_confirm serverip"
+# shellcheck disable=SC2016 # U-Boot text, not expanded here
+check "devctl_prov_confirm: false directly before the test of the answer" "yes" \
+	"$(contains "$(value_of devctl_prov_confirm)" 'false; if test "${devctl_confirm}" = ERASE;')"
+# shellcheck disable=SC2016 # U-Boot text, not expanded here
+check "devctl_need_serverip: false directly before the test of serverip" "yes" \
+	"$(contains "$(value_of devctl_need_serverip)" 'false; if test -n "${serverip}";')"
+unguarded=$(awk -v vars="$TYPED_VALUES" '
+	BEGIN { nv = split(vars, v, " ") }
+	/^[A-Za-z_][A-Za-z0-9_]*=/ {
+		i = index($0, "=")
+		rest = substr($0, i + 1)
+		before = ""
+		while ((p = index(rest, "if ")) > 0) {
+			before = before substr(rest, 1, p - 1)
+			rest = substr(rest, p + 3)
+			e = index(rest, "; then")
+			cond = e ? substr(rest, 1, e - 1) : rest
+			for (k = 1; k <= nv; k++)
+				if (index(cond, "${" v[k] "}") && before !~ /false; $/) {
+					print substr($0, 1, i - 1)
+					break
+				}
+			before = before "if "
+		}
+	}' "$ENV_FILE" | words)
+check "every if that tests $TYPED_VALUES directly follows 'false;'" "" "$unguarded"
+# serverip is also expanded outside a test, in provision_ssd_net. A value that
+# the test cannot parse cannot be parsed there either (the same single
+# quotes), so the test must come first.
+# shellcheck disable=SC2016 # U-Boot text, not expanded here
+check "provision_ssd_net: devctl_need_serverip runs before serverip is used" "yes" \
+	"$(in_order "$(value_of provision_ssd_net)" devctl_need_serverip '${serverip}')"
+
 # --- Rollback after too many trial boots --------------------------------------
 check "altbootcmd runs devctl_rollback" "run devctl_rollback" "$(value_of altbootcmd)"
 
@@ -272,6 +343,22 @@ for target in $(run_targets | words); do
 	fi
 done
 check "every 'run <name>' names a variable defined in the file" "" "${undefined# }"
+
+# In hush an if without else whose condition fails returns that failure, in
+# sh it returns 0. test-uboot-env-flow.sh runs the values under sh, so it
+# matches the board only while every if has an else.
+no_else=$(awk '/^[A-Za-z_][A-Za-z0-9_]*=/ {
+	i = index($0, "=")
+	n = split(substr($0, i + 1), w, /[ \t;]+/)
+	ifs = 0
+	elses = 0
+	for (k = 1; k <= n; k++) {
+		if (w[k] == "if") ifs++
+		if (w[k] == "else") elses++
+	}
+	if (ifs != elses) print substr($0, 1, i - 1)
+}' "$ENV_FILE" | words)
+check "every if has an else" "" "$no_else"
 
 unparsed=""
 while IFS= read -r line; do

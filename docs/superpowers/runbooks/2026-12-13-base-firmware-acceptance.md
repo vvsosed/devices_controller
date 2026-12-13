@@ -476,7 +476,12 @@ In each case below, U-Boot must print the message given, and **no**
 
 a. **Wrong word.** `run provision_ssd`, then type `erase` (lower case).
    Must see `Not confirmed. Nothing was written.`, and no request to switch
-   speed.
+   speed. Then `run provision_ssd` again and type `don't`. Must see
+   `syntax error`, then `Not confirmed. Nothing was written.`, and no request
+   to switch speed. (U-Boot reads the answer back into a command line, and
+   the single quote leaves that line unfinished. If U-Boot asks to switch
+   speed instead, that is a fault: send nothing, power-cycle the board
+   (nothing is written before a file has arrived), and report it.)
 
 b. **Transfer cancelled.** `run provision_ssd`, type `ERASE`, switch speed
    and start sending the `.squashfs` as in 2.2. While it runs, stop the sender
@@ -496,7 +501,8 @@ d. **Two USB drives.** Plug a USB stick into a free USB port, then
    `More than one USB storage device: unplug all but the SSD. Nothing was written.`,
    and no `ERASE` question. Unplug the stick afterwards.
 
-**Result:** a ______ b ______ c ______ d ______ GUIDs unchanged: ______
+**Result:** a (`erase`) ______ a (`don't`) ______ b ______ c ______ d ______
+GUIDs unchanged: ______
 
 ### 2.5 Update U-Boot from the prompt
 
