@@ -27,9 +27,9 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 |---|---|
 | Date of the run | 2026-12-14: stages 0 and 1, steps 2.2, 2.4 to 2.8 and 2.11 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
-| Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on |
+| Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
-| Image size (bytes), `.squashfs` | 46297088 (both builds) |
+| Image size (bytes), `.squashfs` | 46297088 (`cb841a7`, `b67edde`); 46301184 (`70b4523`) |
 | Update file sha256 (stage 4) | |
 | Transfer time over the serial line (2.2), speed used | about 16 minutes at 500000 (the sender's figure: 47470 bytes/s); no stopwatch time recorded |
 | Speed shown by TFTP (2.3) | |
@@ -814,8 +814,10 @@ The kernel of this image was built without the driver of the DMA controller
 channels, and the SPI driver does not start without that driver. Commit
 `dd98b85` followed from that.
 
-On an image with the driver: name ______________ size ______________
-erasesize ______________ fw_printenv ______________
+Repeated on the image of `70b4523`, which has the driver: PASS
+(2026-12-14). name `spi0.0` size `2097152` erasesize `4096` fw_printenv
+`devctl_slot=A`, `upgrade_available=0`, `bootcount=0`, no error message. On
+the same boot `systemctl --failed` said `0 loaded units listed.` (see 2.7).
 
 ### 2.9 Read-only root, writable /data, /etc and /root
 
@@ -1074,8 +1076,8 @@ ______________ ; `uptime` ______________ ; errors ______________
 | 2.4 Wrong word, cancelled transfer, wrong file, two drives: nothing written | PASS; after the cancelled transfer U-Boot did not answer Esc until a power-cycle |
 | 2.5 U-Boot updated from the prompt, environment kept | Update as required (212992 bytes written, 640901 skipped); the boot right after it was not recorded |
 | 2.6 U-Boot update refuses the `.squashfs` | PASS |
-| 2.7 First boot: `data` created, login, `/data`, `/etc`, `/root` mounted (failed units) | PASS; one failed unit, `systemd-networkd-persistent-storage.service` |
-| 2.8 mtd0 size and erasesize, `fw_printenv` | FAIL on the image of `b67edde`: no `/dev/mtd0` (SPI0 does not start); to be repeated on an image with the DMA driver (commit `dd98b85`) |
+| 2.7 First boot: `data` created, login, `/data`, `/etc`, `/root` mounted (failed units) | PASS; one failed unit on the image of `b67edde`, `systemd-networkd-persistent-storage.service`; none on the image of `70b4523` |
+| 2.8 mtd0 size and erasesize, `fw_printenv` | FAIL on the image of `b67edde` (no `/dev/mtd0`); PASS on the image of `70b4523`: size 2097152, erasesize 4096, `fw_printenv` reads the environment |
 | 2.9 Root read-only; `/data`, `/etc`, `/root` writable | |
 | 2.10 Second boot: nothing formatted, files kept | |
 | 2.11 USB bridge ID, UAS yes/no, quirk needed | `152d:0578`, UAS no, no quirk needed |
