@@ -1,9 +1,13 @@
+import os
 import unittest
 
-from devctl.wificreds import parse, render
+from devctl.wificreds import parse, render, render_placeholder
 
 OK = {"WIFI_SSID": "n", "WIFI_PSK": "12345678", "WIFI_COUNTRY": "DE"}
 TEMPLATE = "@WIFI_SSID@|@WIFI_PSK@|@WIFI_COUNTRY@"
+# The template the devctl-network recipe renders.
+TEMPLATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
+                             "recipes-connectivity", "devctl-network", "files", "wpa_supplicant-wlan0.conf.in")
 
 
 class ParseTest(unittest.TestCase):
@@ -111,6 +115,51 @@ class RenderTest(unittest.TestCase):
     def test_substituted_value_is_not_substituted_again(self):
         out = render("@WIFI_SSID@ @WIFI_PSK@", {**OK, "WIFI_SSID": "@WIFI_PSK@"})
         self.assertEqual(out, "@WIFI_PSK@ 12345678")
+
+
+def network_block(text):
+    """The lines between 'network={' and the closing '}', stripped."""
+    lines = [line.strip() for line in text.splitlines()]
+    start = lines.index("network={")
+    return lines[start + 1:lines.index("}", start)]
+
+
+class PlaceholderTest(unittest.TestCase):
+    """Without credentials the image ships a placeholder network. It must be
+    turned off: an enabled network named CHANGE_ME with passphrase CHANGE_ME
+    joins any access point set up that way, and root has an empty password
+    over SSH until the device is claimed."""
+
+    def setUp(self):
+        with open(TEMPLATE_FILE, encoding="utf-8") as fh:
+            self.template = fh.read()
+
+    def test_placeholder_network_is_turned_off(self):
+        block = network_block(render_placeholder(self.template))
+        self.assertIn('ssid="CHANGE_ME"', block)
+        self.assertIn('psk="CHANGE_ME"', block)
+        self.assertEqual(block.count("disabled=1"), 1)
+
+    def test_placeholder_country_defaults_to_world_and_is_kept(self):
+        self.assertIn("country=00", render_placeholder(self.template).splitlines())
+        self.assertIn("country=DE", render_placeholder(self.template, "DE").splitlines())
+
+    def test_placeholder_country_is_checked(self):
+        with self.assertRaisesRegex(ValueError, "WIFI_COUNTRY"):
+            render_placeholder(self.template, "de")
+
+    def test_placeholder_needs_exactly_one_network_block(self):
+        for template in ("country=@WIFI_COUNTRY@\n",
+                         'network={\n    ssid="@WIFI_SSID@"\n}\nnetwork={\n    psk="@WIFI_PSK@"\n}\n'):
+            with self.subTest(template=template):
+                with self.assertRaisesRegex(ValueError, "network"):
+                    render_placeholder(template)
+
+    def test_real_credentials_render_without_a_disabled_line(self):
+        out = render(self.template, OK)
+        self.assertEqual(network_block(out), ['ssid="n"', 'psk="12345678"', "key_mgmt=WPA-PSK"])
+        self.assertFalse([line for line in out.splitlines() if line.strip().startswith("disabled")])
+        self.assertNotIn("CHANGE_ME", out)
 
 
 if __name__ == "__main__":

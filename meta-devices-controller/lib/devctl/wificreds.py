@@ -68,3 +68,24 @@ def render(template, creds):
 
     values = {"WIFI_SSID": ssid, "WIFI_PSK": psk, "WIFI_COUNTRY": country}
     return _TOKEN.sub(lambda m: values[m.group(1)], template)
+
+
+PLACEHOLDER = "CHANGE_ME"
+_NETWORK = re.compile(r"^network=\{\n", re.MULTILINE)
+
+
+def render_placeholder(template, country=""):
+    """The configuration shipped when no credentials were given.
+
+    The network block gets the name and passphrase CHANGE_ME and the line
+    disabled=1 right after "network={": wpa_supplicant then joins nothing
+    (the block can still be filled in and enabled at runtime with wpa_cli).
+    Without that line wlan0 would join any access point named CHANGE_ME with
+    that passphrase. Raises ValueError for a bad country, or when the template
+    does not have exactly one "network={" line.
+    """
+    text = render(template, {"WIFI_SSID": PLACEHOLDER, "WIFI_PSK": PLACEHOLDER, "WIFI_COUNTRY": country})
+    text, count = _NETWORK.subn("network={\n    disabled=1\n", text)
+    if count != 1:
+        raise ValueError("the template must have exactly one 'network={' line (%d found)" % count)
+    return text

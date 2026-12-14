@@ -31,9 +31,13 @@ RDEPENDS:${PN} = "systemd systemd-networkd wpa-supplicant iproute2"
 # vendored kas-container only forwards a fixed env allowlist into the build, so
 # a file (visible via the repo bind-mount) is used instead of env vars. Pull it
 # into SRC_URI only when present so bitbake tracks its checksum (a credential
-# change re-unpacks and re-renders); it is read at task time, never packaged.
-# Absent => a non-functional "CHANGE_ME" placeholder ships; configure at runtime
-# via `wpa_cli -i wlan0`. Present but invalid => the build stops (devctl.wificreds).
+# change re-unpacks and re-renders); the file itself is read at task time and
+# never packaged, but its values are: they are written in clear into
+# wpa_supplicant-wlan0.conf, so the image, the update file, build/ and
+# sstate-cache/ hold them.
+# Absent => a placeholder network ("CHANGE_ME") ships turned off (disabled=1):
+# Wi-Fi joins nothing until configured at runtime via `wpa_cli -i wlan0`.
+# Present but invalid => the build stops (devctl.wificreds).
 # Every place the file could be is recorded as a parse dependency, present or
 # not, so creating, editing or deleting it makes bitbake re-parse the recipe.
 python () {
@@ -85,14 +89,19 @@ python do_install_wpa() {
     if 'WIFI_SSID' not in creds and 'WIFI_PSK' not in creds:
         bb.warn("devctl-network: no build-time Wi-Fi credentials "
                 "(files/wifi-credentials.env absent or without WIFI_SSID and WIFI_PSK); "
-                "shipping a placeholder wpa_supplicant-wlan0.conf. wlan0 will not "
-                "associate until configured at runtime via `wpa_cli -i wlan0`.")
-        creds = {'WIFI_SSID': 'CHANGE_ME', 'WIFI_PSK': 'CHANGE_ME',
-                 'WIFI_COUNTRY': creds.get('WIFI_COUNTRY', '')}
-    try:
-        content = devctl.wificreds.render(template, creds)
-    except ValueError as e:
-        bb.fatal("devctl-network: invalid Wi-Fi credentials in files/wifi-credentials.env: %s" % e)
+                "shipping a placeholder wpa_supplicant-wlan0.conf whose network is "
+                "turned off (disabled=1): Wi-Fi joins no network until wlan0 is "
+                "configured at runtime via `wpa_cli -i wlan0`.")
+        try:
+            content = devctl.wificreds.render_placeholder(template, creds.get('WIFI_COUNTRY', ''))
+        except ValueError as e:
+            bb.fatal("devctl-network: cannot render the placeholder wpa_supplicant-wlan0.conf "
+                     "(no WIFI_SSID and WIFI_PSK in files/wifi-credentials.env): %s" % e)
+    else:
+        try:
+            content = devctl.wificreds.render(template, creds)
+        except ValueError as e:
+            bb.fatal("devctl-network: invalid Wi-Fi credentials in files/wifi-credentials.env: %s" % e)
 
     outdir = d.expand('${D}${sysconfdir}/wpa_supplicant')
     bb.utils.mkdirhier(outdir)

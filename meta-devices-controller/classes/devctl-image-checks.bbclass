@@ -433,7 +433,10 @@ devctl_check_root_overlay_mode() {
 
 # The network configuration (recipes-connectivity/devctl-network) and the
 # programs it drives: the .network files for eth0 and wlan0, the Wi-Fi
-# configuration (0600: it holds the passphrase), systemd-networkd and
+# configuration (0600: it holds the passphrase; when it holds the placeholder
+# network CHANGE_ME, that network is turned off by a line disabled=1, or
+# wlan0 would join any access point with that name and passphrase; nothing
+# of the file's content is printed), systemd-networkd and
 # systemd-resolved, systemd-timesyncd (the clock) and wpa_supplicant@wlan0
 # enabled, wpa_supplicant and iw
 # installed. The driver's second interface, wlan1, is not configured and
@@ -453,6 +456,16 @@ devctl_check_network() {
 		bbplain "devctl-image-checks: wpa_supplicant-wlan0.conf: regular file, mode $mode"
 		if [ "$mode" != 600 ]; then
 			devctl_check_failed "wpa_supplicant-wlan0.conf has mode $mode, not 600: it holds the Wi-Fi passphrase"
+		fi
+		if grep -q 'CHANGE_ME' "$conf"; then
+			if grep -Eq '^[[:space:]]*disabled=1[[:space:]]*$' "$conf"; then
+				bbplain "devctl-image-checks: wpa_supplicant-wlan0.conf: placeholder network CHANGE_ME, turned off (disabled=1)"
+			else
+				bbplain "devctl-image-checks: wpa_supplicant-wlan0.conf: placeholder network CHANGE_ME, no line disabled=1"
+				devctl_check_failed "wpa_supplicant-wlan0.conf holds the placeholder network CHANGE_ME without a line disabled=1: wlan0 would join any access point with that name and passphrase"
+			fi
+		else
+			bbplain "devctl-image-checks: wpa_supplicant-wlan0.conf: no placeholder network CHANGE_ME"
 		fi
 	else
 		bbplain "devctl-image-checks: wpa_supplicant-wlan0.conf: missing or not a regular file"
