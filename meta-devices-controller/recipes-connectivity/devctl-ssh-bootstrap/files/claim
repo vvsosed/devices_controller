@@ -72,14 +72,18 @@ say() { { echo "devctl-ssh-claim: $*" >&3; } 3>&2 2>/dev/null || true; }
 # A key file exists. With -s in the arguments the device is claimed and
 # nothing is said. Without it, password login (empty root password) is still
 # on: say so at every login. Nothing is changed automatically: the key may be
-# one the owner installed by hand, and -s with a wrong key locks SSH out.
+# one the owner installed by hand, and -s with a wrong key locks SSH out. So
+# "add -s" is advice only for an owner who holds the private key; one who
+# does not (for example, told that the key shown is NOT valid) is told how to
+# be given a new key instead.
 report_existing_key() {
 	args_state
 	case $? in
 	0) ;;
 	1)
 		say "WARNING: an SSH key is installed but password login is still ON."
-		say "Add -s to DROPBEAR_EXTRA_ARGS in $ARGS to turn it off."
+		say "If you hold the private key for $KEYS, add -s to DROPBEAR_EXTRA_ARGS in $ARGS to turn password login off."
+		say "If you do not, leave -s out: remove $KEYS and log in again over SSH to be given a new key."
 		;;
 	*)
 		say "WARNING: an SSH key is installed, but $ARGS could not be read or has no single"
@@ -88,10 +92,24 @@ report_existing_key() {
 	esac
 }
 
-# First look, without the lock, so that a claimed device leaves at once.
+# lock_busy <what was found>: the lock is another session's claim, or was
+# left by one that was cut off (SIGKILL cannot be trapped); /run is tmpfs, so
+# a restart removes it. One line, so that such a login does not end in
+# silence.
+lock_busy() {
+	say "$1: another session is claiming this device; if none is, restarting the device clears the lock."
+}
+
+# First look, without the lock, so that a claimed device leaves at once and
+# in silence.
 if [ -e "$KEYS" ]; then
-	# A claim in progress in another session has just put the key there.
-	[ -e "$DEVCTL_SSH_LOCK_DIR" ] && exit 0
+	args_state && exit 0
+	# A key without -s while the lock is taken: a claim in another session has
+	# just put the key there and has not added -s yet (or was cut off there).
+	if [ -e "$DEVCTL_SSH_LOCK_DIR" ]; then
+		lock_busy "the claim lock $DEVCTL_SSH_LOCK_DIR exists"
+		exit 0
+	fi
 	report_existing_key
 	exit 0
 fi
@@ -110,12 +128,13 @@ CLEANED=0
 # while the lock is still held, and the lock goes last, so a second session
 # cannot take it in between and lose or be lost by this run's roll-back.
 # If this run installed the key and -s is NOT in the arguments file (read now,
-# not remembered), the key is removed again: password login would stay on and
-# the key shown is lost. Once -s is in the file the key stays whatever happens
-# next; if the file cannot be read the key stays too (-s may be there, and
-# removing the key then would lock SSH out). SIGKILL and power loss cannot be
-# trapped; /run is tmpfs, so the lock and the private key vanish at the next
-# boot.
+# not remembered), the key is removed again, and the removal is flushed to
+# disk (a key that came back after a power cut would be one nobody holds):
+# password login would stay on and the key shown is lost. Once -s is in the
+# file the key stays whatever happens next; if the file cannot be read the key
+# stays too (-s may be there, and removing the key then would lock SSH out).
+# SIGKILL and power loss cannot be trapped; /run is tmpfs, so the lock and the
+# private key vanish at the next boot.
 cleanup() {
 	trap '' HUP INT TERM QUIT PIPE ALRM
 	[ "$CLEANED" = 1 ] && return 0
@@ -123,7 +142,10 @@ cleanup() {
 	[ "$LOCKED" = 1 ] || return 0
 	if [ "$INSTALLED" = 1 ]; then
 		args_state
-		[ $? -eq 1 ] && rm -f "$KEYS"
+		if [ $? -eq 1 ]; then
+			rm -f "$KEYS"
+			sync
+		fi
 	fi
 	if [ "$SHOWN" = 1 ] && [ "$DONE" = 0 ]; then
 		if [ ! -e "$KEYS" ]; then
@@ -143,10 +165,20 @@ cleanup() {
 	return 0
 }
 trap cleanup EXIT
-trap 'cleanup; exit 1' HUP INT TERM QUIT PIPE ALRM
 
-mkdir "$DEVCTL_SSH_LOCK_DIR" 2>/dev/null || exit 0 # another session is already claiming
+# Taking the lock and recording it is one step: the six signals are ignored
+# until LOCKED=1, so that no signal can leave a lock this run does not know it
+# holds. The signal trap is set only then.
+trap '' HUP INT TERM QUIT PIPE ALRM
+if ! mkdir "$DEVCTL_SSH_LOCK_DIR" 2>/dev/null; then
+	# A claim that finished since the first look leaves a claimed device:
+	# nothing is said.
+	[ -e "$KEYS" ] && args_state && exit 0
+	lock_busy "could not take the claim lock $DEVCTL_SSH_LOCK_DIR"
+	exit 0
+fi
 LOCKED=1
+trap 'cleanup; exit 1' HUP INT TERM QUIT PIPE ALRM
 
 # Look again, now that the lock is held: a claim that finished while this one
 # waited has installed its key. Never make a second key.
@@ -156,9 +188,12 @@ if [ -e "$KEYS" ]; then
 fi
 
 # probe_dir <dir>: really create and remove a file there. (BusyBox test -w is
-# always true for root, so it cannot tell a read-only file system.)
+# always true for root, so it cannot tell a read-only file system.) The
+# redirection runs in a subshell: ":" is a special built-in, and a failed
+# redirection on it would end this shell with the shell's own message instead
+# of the reason below.
 probe_dir() {
-	: > "$1/.devctl-probe.$$" 2>/dev/null || return 1
+	(: > "$1/.devctl-probe.$$") 2>/dev/null || return 1
 	rm -f "$1/.devctl-probe.$$"
 }
 

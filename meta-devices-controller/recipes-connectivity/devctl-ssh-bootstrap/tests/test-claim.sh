@@ -127,9 +127,10 @@ check "second run leaves authorized_keys untouched" \
 check "second run does not re-edit dropbear config" "$BEFORE_CONF" "$(cat "$DEVCTL_SSH_DROPBEAR_DEFAULT")"
 
 # --- Test 3: a concurrent claim in progress is not re-triggered --------------
+# (What it says then is pinned by Test 28.)
 fresh_env
 mkdir "$DEVCTL_SSH_LOCK_DIR"
-"$SCRIPT"
+"$SCRIPT" 2>/dev/null
 check "no authorized_keys created while locked" "0" \
 	"$([ -e "$DEVCTL_SSH_AUTH_KEYS" ] && echo 1 || echo 0)"
 
@@ -334,14 +335,21 @@ preflight_fails "trailing text after the closing quote"
 # root, so only a directory that refuses the write can show it. The cases below
 # need a non-root user and are skipped, visibly, when the tests run as root.
 if [ "$(id -u)" != 0 ]; then
+	# The reason printed is the script's own: a failed probe must not end the
+	# shell with the shell's message instead (": > file" is a special
+	# built-in, and a failed redirection ends a POSIX shell there).
 	fresh_env
 	chmod 0555 "$WORK/etc"
 	preflight_fails "directory of the arguments file not writable"
+	check_contains "directory of the arguments file not writable: the script's reason" "$ERR" \
+		"cannot edit $DEVCTL_SSH_DROPBEAR_DEFAULT (missing, or its directory is not writable); not claimed"
 	chmod 0755 "$WORK/etc"
 	fresh_env
 	mkdir -p "$DEVCTL_SSH_SSH_DIR"
 	chmod 0500 "$DEVCTL_SSH_SSH_DIR"
 	preflight_fails ".ssh directory not writable"
+	check_contains ".ssh directory not writable: the script's reason" "$ERR" \
+		"cannot write to $DEVCTL_SSH_SSH_DIR; not claimed"
 	chmod 0700 "$DEVCTL_SSH_SSH_DIR"
 else
 	echo "SKIP - read-only directory pre-flight cases: running as root, the mode bits do not apply"
@@ -472,7 +480,9 @@ echo "ssh-ed25519 AAAAhandmade" > "$DEVCTL_SSH_AUTH_KEYS"
 run_claim "$(stubdir none)"
 check "key without -s: exits zero" "0" "$RC"
 check_contains "key without -s: warning on stderr" "$ERR" "password login is still ON"
-check_contains "key without -s: warning says how to turn it off" "$ERR" "Add -s to DROPBEAR_EXTRA_ARGS"
+# The advice depends on whether the owner holds the private key (Test 27).
+check_contains "key without -s: warning says how to turn it off" "$ERR" \
+	"add -s to DROPBEAR_EXTRA_ARGS in $DEVCTL_SSH_DROPBEAR_DEFAULT to turn password login off"
 check "key without -s: key file untouched" "ssh-ed25519 AAAAhandmade" "$(cat "$DEVCTL_SSH_AUTH_KEYS")"
 check "key without -s: arguments file untouched" 'DROPBEAR_EXTRA_ARGS=""' "$(cat "$DEVCTL_SSH_DROPBEAR_DEFAULT")"
 check "key without -s: nothing on stdout" "" "$OUT"
@@ -526,7 +536,7 @@ rm -f "$DEVCTL_SSH_MOUNTINFO"
 "$SCRIPT" >/dev/null 2>&1 || true
 check "no mount table: no authorized_keys" "0" "$([ -e "$DEVCTL_SSH_AUTH_KEYS" ] && echo 1 || echo 0)"
 
-# =============================== Fix round 2 ===============================
+# ============ Two sessions, the clean-up, flushing, the -s check ============
 
 # --- Test 21: the roll-back and a second session cannot lose each other's key
 # A: its session drops (HUP) before the edit, so it rolls back. B passed the
@@ -757,6 +767,139 @@ preflight_fails "two DROPBEAR_EXTRA_ARGS lines"
 fresh_env
 printf '# no assignment here\nDROPBEAR_RSAKEY_DIR=/etc/dropbear\n' > "$DEVCTL_SSH_DROPBEAR_DEFAULT"
 preflight_fails "no DROPBEAR_EXTRA_ARGS line"
+
+# ============= Advice without -s, the lock, the roll-back flush =============
+
+# --- Test 27: the advice for a key without -s depends on the private key ----
+# An owner told "the key shown is NOT valid" may have discarded it; -s with a
+# key nobody holds locks SSH out. So "add -s" is said only for an owner who
+# holds the private key, and the other way out is said as well.
+fresh_env
+mkdir -p "$DEVCTL_SSH_SSH_DIR"
+echo "ssh-ed25519 AAAAhandmade" > "$DEVCTL_SSH_AUTH_KEYS"
+run_claim "$(stubdir none)"
+check_contains "key without -s: with the private key, add -s" "$ERR" \
+	"If you hold the private key for $DEVCTL_SSH_AUTH_KEYS, add -s to DROPBEAR_EXTRA_ARGS in $DEVCTL_SSH_DROPBEAR_DEFAULT to turn password login off."
+check_contains "key without -s: without it, remove the key file and log in again" "$ERR" \
+	"If you do not, leave -s out: remove $DEVCTL_SSH_AUTH_KEYS and log in again over SSH to be given a new key."
+check "key without -s: no line says to add -s unless the private key is held" "0" \
+	"$(printf '%s\n' "$ERR" | grep -i 'add -s' | grep -vc 'If you hold the private key' || true)"
+
+# --- Test 28: a lock that cannot be taken is reported on one line -----------
+# Another session is claiming, or a claim was cut off (SIGKILL, or a signal
+# that came before the lock was recorded): without a line every later login
+# would end silently until a restart. A claimed device stays silent.
+LOCK_ADVICE="another session is claiming this device; if none is, restarting the device clears the lock."
+fresh_env
+mkdir "$DEVCTL_SSH_LOCK_DIR"
+run_claim "$(stubdir none)"
+check "lock taken, no key: exits zero" "0" "$RC"
+check "lock taken, no key: says so, on one line" \
+	"devctl-ssh-claim: could not take the claim lock $DEVCTL_SSH_LOCK_DIR: $LOCK_ADVICE" "$ERR"
+check "lock taken, no key: nothing on stdout" "" "$OUT"
+check "lock taken, no key: no authorized_keys" "0" "$(exists "$DEVCTL_SSH_AUTH_KEYS")"
+check "lock taken, no key: the lock is left alone" "1" "$(exists "$DEVCTL_SSH_LOCK_DIR")"
+
+# The first look: a key without -s while the lock is taken is another
+# session's claim between installing its key and adding -s (or one cut off
+# there), not a key installed by hand: no "password login is still ON".
+fresh_env
+mkdir -p "$DEVCTL_SSH_SSH_DIR"
+echo "ssh-ed25519 AAAAother" > "$DEVCTL_SSH_AUTH_KEYS"
+mkdir "$DEVCTL_SSH_LOCK_DIR"
+run_claim "$(stubdir none)"
+check "key, no -s, lock taken: says the lock exists, and nothing else" \
+	"devctl-ssh-claim: the claim lock $DEVCTL_SSH_LOCK_DIR exists: $LOCK_ADVICE" "$ERR"
+check "key, no -s, lock taken: exits zero" "0" "$RC"
+check "key, no -s, lock taken: key file untouched" "ssh-ed25519 AAAAother" "$(cat "$DEVCTL_SSH_AUTH_KEYS")"
+check "key, no -s, lock taken: arguments file untouched" 'DROPBEAR_EXTRA_ARGS=""' "$(cat "$DEVCTL_SSH_DROPBEAR_DEFAULT")"
+check "key, no -s, lock taken: the lock is left alone" "1" "$(exists "$DEVCTL_SSH_LOCK_DIR")"
+printf 'DROPBEAR_EXTRA_ARGS=" -s"\n' > "$DEVCTL_SSH_DROPBEAR_DEFAULT"
+run_claim "$(stubdir none)"
+check "claimed, lock taken: silent" "" "$OUT$ERR"
+check "claimed, lock taken: exits zero" "0" "$RC"
+
+# The lock is taken between the first look (no key yet) and this session's
+# mkdir, by a claim that has finished (key and -s) or is still under way.
+for state in finished underway; do
+	fresh_env
+	S=$(stubdir "lockrace-$state")
+	args='DROPBEAR_EXTRA_ARGS=""'
+	[ "$state" = finished ] && args='DROPBEAR_EXTRA_ARGS=" -s"'
+	cat > "$S/mkdir" <<FAKE
+#!/bin/sh
+if [ \$# -eq 1 ] && [ "\$1" = "$DEVCTL_SSH_LOCK_DIR" ]; then
+	$REAL_MKDIR -p "$DEVCTL_SSH_SSH_DIR" "\$1"
+	echo "ssh-ed25519 AAAAother" > "$DEVCTL_SSH_AUTH_KEYS"
+	printf '%s\n' '$args' > "$DEVCTL_SSH_DROPBEAR_DEFAULT"
+fi
+exec $REAL_MKDIR "\$@"
+FAKE
+	chmod +x "$S/mkdir"
+	run_claim "$S"
+	check "lock taken by a claim $state meanwhile: exits zero" "0" "$RC"
+	check "lock taken by a claim $state meanwhile: no key of its own" "ssh-ed25519 AAAAother" "$(cat "$DEVCTL_SSH_AUTH_KEYS")"
+	check "lock taken by a claim $state meanwhile: nothing on stdout" "" "$OUT"
+	if [ "$state" = finished ]; then
+		check "lock taken by a claim finished meanwhile: silent" "" "$ERR"
+	else
+		check "lock taken by a claim under way: says so" \
+			"devctl-ssh-claim: could not take the claim lock $DEVCTL_SSH_LOCK_DIR: $LOCK_ADVICE" "$ERR"
+	fi
+done
+
+# --- Test 29: the roll-back flushes the removal of the key -----------------
+# Otherwise the key can come back after a power cut, without -s. The flush
+# comes after the removal and before the lock is released.
+for how in edit-fails signal; do
+	fresh_env
+	S=$(stubdir "rbsync-$how")
+	if [ "$how" = edit-fails ]; then
+		printf '#!/bin/sh\nexit 0\n' > "$S/sed"
+	else
+		printf '#!/bin/sh\n%s "$@" || exit 1\nkill -HUP $PPID\nexit 0\n' "$REAL_MV" > "$S/mv"
+	fi
+	cat > "$S/sync" <<FAKE
+#!/bin/sh
+k=0; [ -e "$DEVCTL_SSH_AUTH_KEYS" ] && k=1
+l=free; [ -d "$DEVCTL_SSH_LOCK_DIR" ] && l=held
+echo "key=\$k lock=\$l" >> "$WORK/rbsync.rec"
+exit 0
+FAKE
+	chmod +x "$S"/*
+	rm -f "$WORK/rbsync.rec"
+	run_claim "$S"
+	check "roll-back ($how): the key is removed" "0" "$(exists "$DEVCTL_SSH_AUTH_KEYS")"
+	check "roll-back ($how): flushed after the removal, with the lock held" "key=0 lock=held" \
+		"$(tail -n 1 "$WORK/rbsync.rec" 2>/dev/null || echo none)"
+	check "roll-back ($how): nothing left behind" "0" "$(residue)"
+done
+
+# --- Test 30: a signal while the lock is being taken leaves no lock ----------
+# The six signals are ignored from just before the lock's mkdir until LOCKED=1
+# is set: before, a signal in between ran the clean-up with LOCKED=0, which
+# left the lock behind and silenced every later login until a restart.
+for sig in $SIGNALS; do
+	fresh_env
+	S=$(stubdir "lock-$sig")
+	cat > "$S/mkdir" <<FAKE
+#!/bin/sh
+if [ \$# -eq 1 ] && [ "\$1" = "$DEVCTL_SSH_LOCK_DIR" ]; then
+	$REAL_MKDIR "\$1" || exit 1
+	kill -$sig \$PPID
+	exit 0
+fi
+exec $REAL_MKDIR "\$@"
+FAKE
+	chmod +x "$S/mkdir"
+	run_claim "$S"
+	check "SIG$sig while the lock is taken: no lock or temporary file left" "0" "$(residue)"
+	if [ "$(has_s)" = 1 ]; then
+		check "SIG$sig while the lock is taken: never -s without a key" "1" "$(exists "$DEVCTL_SSH_AUTH_KEYS")"
+	else
+		check "SIG$sig while the lock is taken: never -s without a key" "ok" "ok"
+	fi
+done
 
 echo "----"
 echo "$pass passed, $fail failed"
