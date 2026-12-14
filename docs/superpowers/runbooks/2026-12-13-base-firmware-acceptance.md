@@ -1028,8 +1028,13 @@ printed nothing, `root.mount` was `inactive (dead)` with
 `ConditionPathIsMountPoint=/data was not met`, and `systemctl --failed` said
 `0 loaded units listed.` Between the `dd` and the restart, `sync` and the
 shell made the kernel print `EXT4-fs error (device sda3)` lines: the
-mounted filesystem had just been overwritten. The recovery was not recorded
-yet. (e2fsck exit code: 8; recovered: yes / no)
+mounted filesystem had just been overwritten. After the recovery commands
+and the reboot the console showed
+`data-prepare: /dev/sda3 is blank: creating the filesystem`, then
+`EXT4-fs (sda3): mounted filesystem ... r/w`, with no `DEVCTL:` line between
+them; the output of the recovery commands and of `mountpoint /data` after
+the login was not recorded. (e2fsck exit code: 8; recovered: yes, by the
+console lines)
 
 ### 2.14 A second USB drive does not change the boot disk
 
@@ -1108,7 +1113,7 @@ ______________ ; `uptime` ______________ ; errors ______________
 | 2.10 Second boot: nothing formatted, files kept | Files kept; console lines (e2fsck exit code) not recorded |
 | 2.11 USB bridge ID, UAS yes/no, quirk needed | `152d:0578`, UAS no, no quirk needed |
 | 2.12 Re-provisioning empties `/data` | Not complete: new partition table seen, test files absent, but not known to have existed before; to be repeated |
-| 2.13 Damaged `data`: degraded boot, nothing formatted, login works; recovered | Degraded boot as required (e2fsck exit code 8), nothing formatted, login works; recovery not recorded yet |
+| 2.13 Damaged `data`: degraded boot, nothing formatted, login works; recovered | PASS: degraded boot as required (e2fsck exit code 8), nothing formatted, login works; recovered (filesystem created again and mounted) |
 | 2.14 Second USB drive: same boot disk | |
 | 2.15 30 minutes under load: no restart (temperatures) | |
 
