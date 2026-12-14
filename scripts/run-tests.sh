@@ -1,6 +1,7 @@
 #!/bin/sh
 # Host tests: no board and no Yocto build needed. Runs three groups and exits
-# non-zero if any of them fails; a group that has no tests yet passes.
+# non-zero if any of them fails, or if it finds no shell test or no Python
+# test (a group that is found empty means the tests are not where they belong).
 #  1. shell tests: every meta-devices-controller/**/tests/test-*.sh, run with sh;
 #  2. Python unit tests under meta-devices-controller/lib (unittest discovery);
 #  3. the layer lint, scripts/lint-layer.sh.
@@ -26,22 +27,29 @@ while IFS= read -r t; do
 done <<EOF
 $shell_tests
 EOF
-[ "$count" -gt 0 ] || echo "no shell tests yet"
+if [ "$count" -eq 0 ]; then
+	echo "no shell tests found under $LAYER/**/tests/"
+	failed="$failed shell(none)"
+fi
 
 # --- 2. Python unit tests ----------------------------------------------------
-# -B keeps __pycache__ out of the source tree. unittest exits 5 when it finds
-# no tests at all (Python 3.12 and later); an empty group passes.
+# -B keeps __pycache__ out of the source tree. The group fails when there is
+# no test module (test*.py, unittest's pattern) under the lib directory, and
+# when unittest finds no test (it exits 5, Python 3.12 and later).
 echo "== python tests"
-rc=5
-if [ -d "$LAYER/lib" ]; then
+if [ -d "$LAYER/lib" ] && [ -n "$(find "$LAYER/lib" -type f -name 'test*.py')" ]; then
 	rc=0
 	out=$(python3 -B -m unittest discover -s "$LAYER/lib" -t "$LAYER/lib" 2>&1) || rc=$?
+	printf '%s\n' "$out"
+	case "$rc" in
+		0) ;;
+		5) echo "unittest found no Python tests under $LAYER/lib"; failed="$failed python(none)" ;;
+		*) failed="$failed python" ;;
+	esac
+else
+	echo "no Python tests found under $LAYER/lib"
+	failed="$failed python(none)"
 fi
-case "$rc" in
-	0) printf '%s\n' "$out" ;;
-	5) echo "no Python tests yet" ;;
-	*) printf '%s\n' "$out"; failed="$failed python" ;;
-esac
 
 # --- 3. Layer lint -----------------------------------------------------------
 echo "== lint"

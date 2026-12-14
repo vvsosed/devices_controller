@@ -21,8 +21,7 @@ test: ## Run the host tests (shell tests, Python unit tests, layer lint)
 
 # gen-dev-keys.sh does nothing when the keys already exist.
 keys: ## Generate the development signing key (once)
-	@if [ -e scripts/gen-dev-keys.sh ]; then ./scripts/gen-dev-keys.sh; \
-	else echo "keys: scripts/gen-dev-keys.sh not present yet, nothing to do"; fi
+	./scripts/gen-dev-keys.sh
 
 build: keys test ## Build the image and the update file (full build; long)
 	$(KAS_CONTAINER) build $(KAS_FILE)
