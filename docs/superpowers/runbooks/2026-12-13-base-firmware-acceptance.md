@@ -5,8 +5,10 @@ stages in order; each one needs the previous one to have passed. If a step does
 not show what it must, stop there, write down what you saw (copy the console
 output), and take it back to the builder.
 
-Nothing in this runbook has been run on the board yet. "Must see" says what the
-design expects; "Result" is for what you actually saw.
+Stages 0 and 1 and steps 2.2, 2.4 and 2.5 were run on the board on
+2026-12-14; their results below are taken from the console output of that
+run. Nothing else in this runbook has been run on the board yet. "Must see"
+says what the design expects; "Result" is for what you actually saw.
 
 Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 (sections 8.2, 8.4, 8.5 and 9), plan `docs/superpowers/plans/2026-12-13-base-firmware.md`.
@@ -23,15 +25,15 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | |
-| Board (marking, revision; SoC from 0.1) | |
-| Build commit | |
-| U-Boot size (bytes) and sha256 | |
-| Image size (bytes), `.squashfs` | |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2, 2.4 and 2.5 |
+| Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
+| Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on |
+| U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
+| Image size (bytes), `.squashfs` | 46297088 (both builds) |
 | Update file sha256 (stage 4) | |
-| Transfer time over the serial line (2.2), speed used | |
+| Transfer time over the serial line (2.2), speed used | about 16 minutes at 500000 (the sender's figure: 47470 bytes/s); no stopwatch time recorded |
 | Speed shown by TFTP (2.3) | |
-| Gates passed (1, 2, 3, 4) | |
+| Gates passed (1, 2, 3, 4) | 1 |
 
 ---
 
@@ -74,7 +76,10 @@ stat -c %s u-boot-sunxi-with-spl.bin
 sha256sum u-boot-sunxi-with-spl.bin
 ```
 
-Build commit: ______________ Size (bytes): ______________ sha256: ______________
+Build commit: `cb841a7` Size (bytes): 853893 sha256: `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9`
+
+From step 2.5 on: build commit `b67edde`, size 853893, sha256
+`60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24`
 
 **Wiring**
 
@@ -171,7 +176,9 @@ sunxi-fel version
 `AWUSBFEX soc=00001718(H5) ...`. Anything else (H3, H2+, A64, ...): **stop**.
 The design is for the wrong board.
 
-**Result:** ______________ (paste the output line)
+**Result:** PASS (2026-12-14):
+`AWUSBFEX soc=00001718(H5) 00000001 ver=0001 44 08 scratchpad=00007e00 00000000 00000000`;
+`lsusb` listed `1f3a:efe8`.
 
 ---
 
@@ -191,7 +198,10 @@ sunxi-fel -p spiflash-write 0 u-boot-sunxi-with-spl.bin; echo "exit=$?"
 **Must see.** The progress bar reaches 100 % and `exit=0`, with no error
 message.
 
-**Result:** ______________
+**Result:** PASS (2026-12-14), with a `sunxi-fel` built from git:
+`100% [================================================]   854 kB,   77.6 kB/s`,
+`exit=0`. The packaged sunxi-tools 1.4.2 had answered
+`Invalid command spiflash-write`, `exit=1`.
 
 If it says `Invalid command spiflash-write`, your `sunxi-fel` is too old:
 see "Host tools". If it fails in another way, use 1.1a instead; otherwise go
@@ -238,7 +248,7 @@ If the transfer fails, set a lower speed (see "Transfer speed"; with
 `setenv devctl_baud 115200` there is no speed switching, and it takes longer)
 and repeat step 4.
 
-**Result:** ______________ (also note the speed used)
+**Result:** not run: 1.1 passed.
 
 ### 1.2 Boot from SPI flash
 
@@ -259,7 +269,12 @@ Without a key press, U-Boot starts USB after 2 seconds and looks for a disk
 with a partition named `rootfs_a`. An SSD that has not been provisioned has
 none, so it stops at the prompt anyway.
 
-**Result:** ______________
+**Result:** PASS (2026-12-14): `Trying to boot from sunxi SPI`;
+`U-Boot 2026.01-g (Jan 05 2026 - 20:49:22 +0000) Allwinner Technology`;
+`CPU:   Allwinner H5 (SUN50I)`, `Model: Xunlong Orange Pi Zero Plus`,
+`DRAM:  512 MiB`; `*** Warning - bad CRC, using default environment`, then
+`Loading Environment from FAT... MMC: no card present`; the `=>` prompt
+after a key press.
 
 ### 1.3 SPI flash detected
 
@@ -272,7 +287,9 @@ sf probe
 **Must see.** `SF: Detected <chip> ... total 2 MiB`. The board is expected to
 carry an `mx25l1606e`.
 
-**Result:** ______________ (chip name: ______________)
+**Result:** PASS (2026-12-14):
+`SF: Detected mx25l1606e with page size 256 Bytes, erase size 4 KiB, total 2 MiB`
+(chip name: mx25l1606e)
 
 ### 1.4 USB and the SSD
 
@@ -292,12 +309,12 @@ Record:
 
 - The bridge's vendor:product ID: in `usb info`, the line
   ` - Vendor: 0x....  Product 0x....` of the mass-storage device.
-  ______________ : ______________
+  `0x152d` : `0x0578` (`JMicron USB to ATA/ATAPI Bridge`)
 - Which port it is on: in `dm tree`, the `usb@...` controller above the
   `usb_mass_storage` entry. `usb@1c1c000` or `usb@1c1c400` is header port 2,
   `usb@1c1d000` or `usb@1c1d400` is header port 3; any other `usb@...` is one
   of the board's own sockets.
-  ______________
+  `usb@1c1c000` (header port 2), at 480 Mb/s
 
 If the SSD is not listed, run `usb reset` (a second `usb start` does nothing
 once USB has started) and repeat `usb storage`. If it appears only then,
@@ -313,12 +330,15 @@ Then power-cycle, stop at the prompt, and run `usb start` and `usb storage`.
 Record the delay that works; it is not in the built-in environment yet, so the
 builder needs the value.
 
-Appears only after `usb reset`: yes / no. Delay that works: ______________
+Appears only after `usb reset`: no (the first `usb start` found it). Delay
+that works: none needed
 
 If the SSD never appears, record the `usb tree` and `dm tree` output and stop:
 everything after this stage depends on it.
 
-**Result:** ______________
+**Result:** PASS (2026-12-14):
+`Device 0: Vendor: JMicron  Rev: 0404 Prod: Generic`, `Type: Hard Disk`,
+`Capacity: 30208.0 MB = 29.5 GB (61865984 x 512)`.
 
 ### 1.5 Built-in environment
 
@@ -335,7 +355,7 @@ devctl_slot=A
 bootlimit=3
 ```
 
-**Result:** ______________
+**Result:** PASS (2026-12-14): `devctl_slot=A`, `bootlimit=3`.
 
 ### 1.6 The environment survives a power-cycle
 
@@ -359,7 +379,10 @@ printenv devctl_slot
 power-cycle, the environment loads from SPI flash with **no** `bad CRC`
 warning. `printenv` shows `devctl_slot=A`.
 
-**Result:** ______________
+**Result:** PASS (2026-12-14): both `saveenv` ended with `OK`
+(`Valid environment: 1`, then `2`). After the power-cycle,
+`Loading Environment from SPIFlash... SF: Detected mx25l1606e ...` and `OK`,
+with no `bad CRC` warning; `devctl_slot=A`.
 
 ---
 
@@ -367,13 +390,13 @@ warning. `printenv` shows `devctl_slot=A`.
 
 | Step | Result |
 |---|---|
-| 0.1 SoC is H5 | |
-| 1.1 / 1.1a U-Boot written (which one, which speed) | |
-| 1.2 Boots from SPI flash | |
-| 1.3 2 MiB flash detected (chip) | |
-| 1.4 SSD seen (vendor:product, port, delay needed) | |
-| 1.5 Built-in environment | |
-| 1.6 Environment survives a power-cycle | |
+| 0.1 SoC is H5 | PASS: `soc=00001718(H5)` |
+| 1.1 / 1.1a U-Boot written (which one, which speed) | PASS: 1.1, over FEL, with a `sunxi-fel` built from git; 1.1a not needed |
+| 1.2 Boots from SPI flash | PASS |
+| 1.3 2 MiB flash detected (chip) | PASS: mx25l1606e |
+| 1.4 SSD seen (vendor:product, port, delay needed) | PASS: `152d:0578`, `usb@1c1c000` (header port 2), no delay needed |
+| 1.5 Built-in environment | PASS |
+| 1.6 Environment survives a power-cycle | PASS |
 
 ---
 
@@ -395,7 +418,7 @@ cp -L build/tmp/deploy/images/orange-pi-zero-plus/devices-controller-image-orang
 stat -c %s devices-controller-image-orange-pi-zero-plus.squashfs
 ```
 
-Image size (bytes): ______________
+Image size (bytes): 46297088 (the builds of `cb841a7` and of `b67edde`)
 
 **Boot from SPI flash, never over FEL, for this part.** The provisioning
 commands end by saving the environment. A U-Boot started over FEL keeps its
@@ -502,9 +525,32 @@ transfer runs at about 11 KB/s, roughly 1.5 minutes per MB of image (the
 network route in 2.3 is much faster). provision_ssd saves the environment at
 its end, so the speed stays set afterwards.
 
-Transfer time (mm:ss): ______________ Speed used: ______________
+Transfer time (mm:ss): ______________ (no stopwatch time recorded; the
+sender reported 47470 bytes/s for the 46297088 bytes, about 16:15)
+Speed used: 500000
 
-**Result:** ______________ (partition GUIDs: ______________)
+**Result:** (2026-12-14) Two runs.
+
+- First run, build `cb841a7`: every "Must see" line of the step as it then
+  stood. `## Total Size      = 0x02c27000 = 46297088 Bytes`,
+  `Writing GPT: success!`, three `usb write` lines ending in
+  `blocks written: OK` (blocks 34, 6291490 and 12582946; counts 90424, 90424
+  and 32768), the save ending in `OK`; `fitImage` (11534816 bytes) in both
+  slots; `devctl_slot=A`, `upgrade_available=0`, `bootcount=0`. The
+  partitions started at `0x00000022`, `0x00600022` and `0x00c00022`, which
+  is not a 4 KiB boundary; commit `b67edde` followed from that.
+- Second run, after U-Boot was updated to the build of `b67edde` (2.5) and
+  the environment reset: PASS on the checks after provisioning. Start LBA
+  `0x00000800`, `0x00600800`, `0x00c00800`; End LBA `0x006007ff`,
+  `0x00c007ff`, `0x03afffde`; `fitImage` (11534816 bytes) in both slots;
+  `devctl_slot=A`, `upgrade_available=0`, `bootcount=0`. The output of the
+  provisioning run itself, and whether it went over the serial line or the
+  network, were not recorded.
+
+(partition GUIDs of the second run: `rootfs_a`
+`c0855e98-d397-4254-9762-d6dfb9f80d60`, `rootfs_b`
+`7df8ac76-2cb9-46dd-bdb7-8456c08f15cf`, `data`
+`ab0d7bc2-ccb5-49da-9431-b87a7964cbef`)
 
 ### 2.3 Provision the SSD over the network
 
@@ -589,9 +635,12 @@ d. **Two USB drives.** Plug a USB stick into a free USB port, then
    and no `ERASE` question. Unplug the stick afterwards and run `usb reset`,
    so that the SSD is USB device 0 again for the check above.
 
-**Result:** a (`erase`) ______ a (`don't`) ______ b ______ (Esc answered
-afterwards: ______) c ______ d ______
-GUIDs unchanged: ______
+**Result:** (2026-12-14) a (`erase`) PASS a (`don't`) PASS b PASS (Esc
+answered afterwards: no, neither at 115200 nor at 500000; the board was
+power-cycled) c PASS d PASS
+GUIDs unchanged: yes, after `usb reset`; `bootcount=1` after the power-cycle.
+c and d are as the owner reported their messages; which file was sent in c
+was not recorded.
 
 ### 2.5 Update U-Boot from the prompt
 
@@ -613,7 +662,14 @@ Then power-cycle and stop at the prompt: the boot shows **no** `bad CRC`
 warning (the environment area was not touched), and `printenv devctl_slot`
 shows `devctl_slot=A`.
 
-**Result:** ______________
+**Result:** (2026-12-14) The update itself was as required, with the build
+of `b67edde`, a file that differs from the one the flash held:
+`## Total Size      = 0x000d0785 = 853893 Bytes`,
+`SF: Detected mx25l1606e ...`, and
+`212992 bytes written, 640901 bytes skipped in 3.396s, speed 257248 B/s`
+(212992 + 640901 = 853893). The boot right after the update was not
+recorded. A later boot, after the environment had been reset and saved again
+and the SSD provisioned, showed no `bad CRC` warning and `devctl_slot=A`.
 
 ### 2.6 The U-Boot update refuses a wrong file
 
@@ -968,10 +1024,10 @@ ______________ ; `uptime` ______________ ; errors ______________
 | Step | Result |
 |---|---|
 | 2.1 This build's U-Boot, default environment saved | |
-| 2.2 Provisioned over the serial line (transfer time, speed) | |
+| 2.2 Provisioned over the serial line (transfer time, speed) | First run PASS at 500000, about 16 minutes (the sender's figure); second run, on the 1 MiB layout: checks PASS, run output not recorded |
 | 2.3 Provisioned over the network (TFTP speed) | |
-| 2.4 Wrong word, cancelled transfer, wrong file, two drives: nothing written | |
-| 2.5 U-Boot updated from the prompt, environment kept | |
+| 2.4 Wrong word, cancelled transfer, wrong file, two drives: nothing written | PASS; after the cancelled transfer U-Boot did not answer Esc until a power-cycle |
+| 2.5 U-Boot updated from the prompt, environment kept | Update as required (212992 bytes written, 640901 skipped); the boot right after it was not recorded |
 | 2.6 U-Boot update refuses the `.squashfs` | |
 | 2.7 First boot: `data` created, login, `/data`, `/etc`, `/root` mounted (failed units) | |
 | 2.8 mtd0 size and erasesize, `fw_printenv` | |
