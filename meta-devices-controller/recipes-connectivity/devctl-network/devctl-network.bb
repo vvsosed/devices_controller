@@ -20,7 +20,11 @@ SRC_URI = " \
     file://wait-online-any.conf \
 "
 
-RDEPENDS:${PN} = "systemd wpa-supplicant iproute2"
+# systemd-networkd is a package of its own at this release (resolved and
+# timesyncd are in the main systemd package). pkg_postinst enables its unit, so
+# the package must be unpacked before this one: without the dependency the
+# image build fails with "Unit systemd-networkd.service does not exist".
+RDEPENDS:${PN} = "systemd systemd-networkd wpa-supplicant iproute2"
 
 # Build-time Wi-Fi credentials, kept out of git. Values come from a gitignored
 # wifi-credentials.env in this recipe's files/ dir (see the .example). The

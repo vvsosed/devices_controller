@@ -1,0 +1,22 @@
+# Names the device from its eth0 MAC address (see set-hostname). It must have
+# set the hostname before anything announces or sends it: before Avahi, which
+# answers for <hostname>.local, and before systemd-networkd, whose DHCP
+# requests carry the hostname (networkd starts after network-pre.target, which
+# this unit is ordered before). DefaultDependencies=no keeps it out of the way
+# of early boot: it needs only udev, for the interface's final name.
+# It also runs, and succeeds, in a degraded boot, when /etc is read-only.
+[Unit]
+Description=Name the device after its eth0 MAC address
+DefaultDependencies=no
+After=systemd-udevd.service systemd-udev-trigger.service
+Before=network-pre.target systemd-networkd.service avahi-daemon.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=30
+ExecStart=/usr/libexec/devctl-mdns/set-hostname
+
+[Install]
+WantedBy=multi-user.target

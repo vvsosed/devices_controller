@@ -16,7 +16,8 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 | 0 | The SoC is an H5 | 1 |
 | 1 | U-Boot boots from SPI flash and sees the SSD | 1 |
 | 2 | U-Boot provisions the SSD (part 1) and the board boots from it (part 2) | 2 |
-| 3 to 4 | (added by later tasks) | 3 to 4 |
+| 3 | Ethernet, Wi-Fi, SSH claim, the `.local` name, zram, the watchdog | 3 |
+| 4 | (added by a later task) | 4 |
 
 ---
 
@@ -31,6 +32,9 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
   another name, such as `lsb` or `lrzsz-sb`. Use the name yours has in the
   commands below).
 - For stage 2 only: a TFTP server. The commands in 2.3 use `dnsmasq`.
+- For stage 3 only: an SSH client (`ssh`) on a PC in the same network as the
+  board, and a way for that PC to resolve `.local` names (Avahi with
+  `nss-mdns`, or systemd-resolved with mDNS on, or macOS/Windows built in).
 
 **No SD card in the slot**, except the FEL card where step 0.1 asks for it:
 this U-Boot can also keep its environment on an SD card (support for that
@@ -894,3 +898,562 @@ ______________ ; `uptime` ______________ ; errors ______________
 | 2.13 Damaged `data`: degraded boot, nothing formatted, login works; recovered | |
 | 2.14 Second USB drive: same boot disk | |
 | 2.15 30 minutes under load: no restart (temperatures) | |
+
+---
+
+## Stage 3: network, SSH, the `.local` name, zram, watchdog
+
+Nothing in this stage has been run on the board. It checks what stage 2 could
+not: Ethernet and Wi-Fi with DHCP, the board's name on the network, the claim
+of the device by its owner over SSH, compressed RAM swap, and the hardware
+watchdog. Steps 3.1 to 3.15 and 3.17 leave the board as they found it, 3.16 is
+optional and resets the board, and 3.18 damages `data` on purpose, so it comes
+last.
+
+**Before you start**
+
+1. **Wi-Fi credentials.** In the repository, copy
+   `meta-devices-controller/recipes-connectivity/devctl-network/files/wifi-credentials.env.example`
+   to `wifi-credentials.env` in the same directory and put your network's
+   name (`WIFI_SSID`), passphrase (`WIFI_PSK`) and two-letter country
+   (`WIFI_COUNTRY`) in it. The file is ignored by git: never commit it. Then
+   build `devices-controller-image` as in "Commands" of the plan. Without the
+   file the build still works, prints a warning, and ships a placeholder
+   (`CHANGE_ME`) that never associates: then 3.3 fails.
+2. **Install the new image.** Stage 2 is the only way to install an image
+   yet: provision the SSD again with this build's
+   `devices-controller-image-orange-pi-zero-plus.squashfs`, as in 2.2 or 2.3
+   (boot from SPI flash, stop at the prompt, `run provision_ssd` or
+   `run provision_ssd_net`, `ERASE`, then `boot`). **This erases the whole SSD
+   including `/data`**: the files you made in stage 2, the hostname, the SSH
+   host key and any key from an earlier claim are gone, and the first boot
+   creates `data` again (2.12 shows this). The board is unclaimed again.
+3. **U-Boot.** This task did not change it. If the sha256 of
+   `u-boot-sunxi-with-spl.bin` in the deploy directory of your build is the
+   one you noted under "File" for Gate 2 (the build the author checked
+   against starts `cfeb71fe`; the full value is in the deploy directory:
+   `sha256sum build/tmp/deploy/images/orange-pi-zero-plus/u-boot-sunxi-with-spl.bin`),
+   U-Boot in the SPI flash is current: do not write it again. If it differs,
+   write it as in 1.1 and run 2.1 before installing the image.
+4. **Network.** Ethernet cable from the board to a network with a DHCP server
+   (a home router is one). The Wi-Fi network from the credentials file is in
+   range and the board gets its address from DHCP there too. The PC from
+   which you run the `ssh` steps is on the same network.
+
+**The Ethernet interface's name.** The kernel calls it `eth0`; udev may rename
+it `end0`. Commands below use `$eth`, which you set once per login on the
+board (it holds whichever of the two exists):
+
+```
+# eth=$(for n in eth0 end0; do [ -e /sys/class/net/$n ] && echo $n && break; done); echo $eth
+```
+
+**Wi-Fi.** The driver creates two interfaces, `wlan0` and `wlan1`. Only
+`wlan0` is configured and used. `wlan1` exists and stays down: that is
+expected, and nothing waits for it.
+
+Log in on the serial console as in "Logging in" of stage 2, part 2. Commands
+that start with `#` are typed on the board, those that start with `$` on the
+PC. `<id>` below is the six hex digits at the end of the board's name.
+
+### 3.1 First boot: no failed unit, and the name
+
+**Do.** After the install in "Before you start", the board boots into the
+new image. Log in on the serial console and run:
+
+```
+# systemctl --failed
+# cat /proc/sys/kernel/hostname
+# cat /etc/hostname
+# cat /sys/class/net/$eth/address
+# systemctl status devctl-mdns-hostname.service --no-pager
+# journalctl -b -u devctl-mdns-hostname.service --no-pager
+```
+
+**Must see**
+
+- `systemctl --failed` lists `0 loaded units`. If it lists a unit, copy the
+  output of `systemctl status <unit> --no-pager`.
+- The hostname is `devices-controller-<id>`, where `<id>` is the last six hex
+  digits of the `$eth` address, in lower case (the address `02:42:ac:a1:b2:c3`
+  gives `devices-controller-a1b2c3`). `/etc/hostname` holds the same name.
+- `devctl-mdns-hostname.service` is `active (exited)`.
+- If the hostname is just `devices-controller`, the board found no usable
+  Ethernet address (none, unreadable, or all zero): the journal says so
+  (`no usable eth0 address after 10s`). Stop and report it with the output of
+  `ip -br link` and `cat /sys/class/net/*/address`.
+
+Write `<id>` down: **<id> = ______________**
+
+**Result:** ______________
+
+### 3.2 Ethernet: 1000 Mb/s and a DHCP address
+
+The image has no `ethtool`; the kernel's files give the same information.
+
+**Commands**
+
+```
+# cat /sys/class/net/$eth/speed /sys/class/net/$eth/duplex /sys/class/net/$eth/operstate
+# ip addr show $eth
+# networkctl list --no-pager
+```
+
+**Must see.** `1000`, `full` and `up`. `ip addr` shows an `inet` address with
+`dynamic` (from DHCP) on `$eth`, and `networkctl list` shows `$eth` as
+`routable` and `configured`. If the speed is `100`, the cable or the switch
+port is the first suspect: try another. If there is no address, copy
+`journalctl -u systemd-networkd --no-pager | tail -30`.
+
+**Result:** speed ______ address ______________
+
+### 3.3 Wi-Fi: associated, with a DHCP address; wlan1 stays down
+
+**Commands**
+
+```
+# ip addr show wlan0
+# iw dev wlan0 link
+# ip -br link show wlan1
+# networkctl list --no-pager
+# journalctl -b -u wpa_supplicant@wlan0 --no-pager | tail -20
+```
+
+**Must see**
+
+- `iw dev wlan0 link` says `Connected to <bssid>` and shows the `SSID:` of
+  your network, a frequency and a signal level. `ip addr show wlan0` has an
+  `inet` address with `dynamic`.
+- `wlan1` is listed and is `DOWN`; `networkctl list` shows it as
+  `unmanaged`. That is expected. If `wlan1` is up or configured, copy the
+  output and report it.
+- No other interface is missing, and `systemctl --failed` still lists
+  nothing.
+
+**If it does not associate** (`Not connected.`): look at the journal lines
+above for `authentication` or `4-way handshake` failures (a wrong
+passphrase) or `no network with SSID found` (wrong name, out of range, or a
+5 GHz-only network: the chip is 2.4 GHz). Check the name only, not the
+passphrase:
+`# grep -e ssid -e country /etc/wpa_supplicant/wpa_supplicant-wlan0.conf`.
+`ssid="CHANGE_ME"` means the credentials file was missing at build time: go
+back to "Before you start", step 1. Do not paste the passphrase line into a
+report.
+
+**Result:** ______________ (SSID: ______________ signal: ______________)
+
+### 3.4 The Wi-Fi address stays the same across three reboots
+
+The Wi-Fi driver takes the address of `wlan0` from one of three places, in
+this order: the chip's own stored address (its efuse), then the device tree's
+`local-mac-address` (U-Boot fills that in), then a random address that starts
+with `00:e0:4c`. A random address changes at every boot, and then the router
+would see a new device each time.
+
+**Do.** Record the address now, then reboot three times (`# reboot`, log in)
+and record it after each:
+
+```
+# cat /sys/class/net/wlan0/address
+```
+
+Once, to see which source was used:
+
+```
+# find /sys/firmware/devicetree/base -name local-mac-address
+# dmesg | grep -i -e 8189 -e rtw | head -20
+```
+
+If `find` lists a file, `od -An -tx1 <file>` shows its bytes: when they are
+the address shown, the device tree gave it. Copy both outputs.
+
+**Must see.** The same address after every reboot (four readings, all
+equal), and not an address that starts `00:e0:4c` with changing bytes after
+that prefix. **If the address changes from one boot to the next, stop and
+report it with the four readings and the outputs above: a fix task is needed
+(spec section 11).** Do not go on to the next steps expecting a fixed address
+on the network.
+
+**Result:** ______ ______ ______ ______ (source, if clear: ______________)
+
+### 3.5 Both links up: the default route prefers Ethernet
+
+**Commands**
+
+```
+# ip route
+# ip route get 192.0.2.1
+```
+
+**Must see.** Two default routes: `default via ... dev $eth ... metric 10`
+and `default via ... dev wlan0 ... metric 20`, and `ip route get` names
+`$eth`, not `wlan0` (the address is only a documentation address; nothing is
+sent).
+
+Then unplug the Ethernet cable, wait 10 seconds and run `ip route get
+192.0.2.1` again: it must now name `wlan0`. Plug the cable back in, wait for
+the DHCP address (`ip -br addr show $eth`) and check that `ip route get`
+names `$eth` again.
+
+**Result:** ______________
+
+### 3.6 The clock is synchronised
+
+**Command** (the board has no battery-backed clock; it learns the time over
+the network, which can take a minute after the network is up):
+
+```
+# timedatectl
+```
+
+**Must see.** `System clock synchronized: yes` and `NTP service: active`,
+and a date and time that are right. If it still says `no` after five
+minutes: `# timedatectl timesync-status` and
+`# journalctl -u systemd-timesyncd --no-pager | tail -20`, and copy them (the
+board needs to reach an NTP server on the internet).
+
+**Result:** ______________
+
+### 3.7 The `.local` name, with one mDNS responder
+
+**On the board**
+
+```
+# systemctl status avahi-daemon --no-pager
+# resolvectl status | grep -i -e mdns -e llmnr
+# journalctl -b -u avahi-daemon --no-pager | grep -i -e conflict -e withdrawing -e registering
+```
+
+**Must see.** `avahi-daemon` is `active (running)`. In the `resolvectl`
+output every `mDNS` and `LLMNR` setting is `no` (or `-mDNS`, `-LLMNR`):
+systemd-resolved must not answer mDNS next to Avahi. The journal has a line
+`Registering new address record ... on $eth` (or `end0`) and **no**
+`Host name conflict` or `withdrawing` line.
+
+**From the PC** (with `<id>` from 3.1):
+
+```sh
+$ ping -c 3 devices-controller-<id>.local
+$ avahi-resolve -n devices-controller-<id>.local      # if avahi-utils is installed
+$ avahi-browse -rt _ssh._tcp                          # if avahi-utils is installed
+```
+
+**Must see.** `ping` gets replies. `avahi-browse` lists the service
+`Devices Controller SSH on devices-controller-<id>` on port 22.
+
+If the name does not resolve from the PC but the board's address (from 3.2)
+answers `ping`, the board's side may still be right: check that your PC
+resolves `.local` names at all (for example with another device's name).
+
+**Result:** ______________
+
+### 3.8 Before the claim: the serial console does not claim
+
+**Do.** On the serial console (log in again if you rebooted):
+
+```
+# ls -l /root/.ssh/authorized_keys
+# grep DROPBEAR /etc/default/dropbear
+# stat -c %a /root
+# systemctl status dropbear.socket --no-pager
+```
+
+**Must see.** `No such file or directory` for the key file;
+`DROPBEAR_EXTRA_ARGS` contains `-B` and does **not** contain `-s`; `700`; and `dropbear.socket` is
+`active (listening)`. Logging in on the serial console, as you just did, must
+not have started the claim: nothing was printed about a key.
+
+A board that already ran an image from before the Task 9 build keeps `/root`
+at `755`: the mode is applied only when `/data/upper/root` is first created.
+With the install in "Before you start" this does not apply, because the
+install made `data` anew. If you skipped it and `stat` prints `755`, run
+`# chmod 0700 /data/upper/root`, then reboot, or provision again.
+
+**Result:** ______________
+
+### 3.9 The first SSH login claims the device
+
+**Do.** On the PC, with `<id>` from 3.1:
+
+```sh
+$ ssh root@devices-controller-<id>.local
+```
+
+Answer `yes` to the host-key question. The root password is empty: press
+Enter at `password:` if it asks.
+
+**Must see.** The claim prints a banner, `This is the ONLY time this key will
+be shown`, and a block that starts `-----BEGIN OPENSSH PRIVATE KEY-----`.
+Copy the whole block (from the first line of `-----BEGIN` to the last of
+`-----END`) into a file `devctl-<id>-id_ed25519` on the PC, then:
+
+```sh
+$ chmod 600 devctl-<id>-id_ed25519
+```
+
+**The claim is complete only when this line appears, after the key:**
+
+```
+Password login is now disabled for this device.
+```
+
+Do not log out before you have saved the key and seen the line.
+
+**If the line does not appear**, the key may not be valid yet. Log in again
+without the key and read what the device says:
+
+```sh
+$ ssh -o PubkeyAuthentication=no root@devices-controller-<id>.local
+```
+
+The messages begin with `devctl-ssh-claim:`. `not claimed, the key shown is
+NOT valid, the next login tries again` means nothing changed: this login
+makes a new key, so discard the old one. `claimed: the key shown is valid and
+password login is off` means it did finish: keep the key. `the key shown is
+installed, but password login may still be on: check /etc/default/dropbear`
+and `WARNING: an SSH key is installed but password login is still ON` mean
+the key works and `-s` is missing: on the serial console look at
+`grep DROPBEAR /etc/default/dropbear`, and copy the output. `cannot write to
+/root/.ssh` or `cannot edit /etc/default/dropbear` mean a mount or a file is
+not as it should be: copy the message and `mount | grep -e /root -e /etc`.
+
+**Result:** ______________
+
+### 3.10 Password login is refused now
+
+**Do.** On the PC:
+
+```sh
+$ ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive root@devices-controller-<id>.local
+```
+
+**Must see.** `Permission denied`; no shell, and no claim message. (Press
+Enter if it asks for a password.)
+
+**Result:** ______________
+
+### 3.11 The key works
+
+**Do.**
+
+```sh
+$ ssh -i devctl-<id>-id_ed25519 root@devices-controller-<id>.local
+```
+
+then on the board:
+
+```
+# stat -c %a /root
+# grep DROPBEAR /etc/default/dropbear
+# ls -l /root/.ssh/authorized_keys
+```
+
+**Must see.** The login needs no password and prints no key and no claim
+message. `stat` prints `700`; `DROPBEAR_EXTRA_ARGS` now contains `-s` as well
+as `-B`; `authorized_keys` exists.
+
+**Result:** ______________
+
+### 3.12 After a reboot the key still works, with no host-key warning
+
+**Do.** `# reboot` (over SSH, or on the serial console). When the board is
+back, from the PC:
+
+```sh
+$ ssh -i devctl-<id>-id_ed25519 root@devices-controller-<id>.local
+```
+
+**Must see.** The login works, with no password question, and **no**
+`WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!` and no new-host question:
+the SSH host key lives in `/etc/dropbear` on the `/etc` overlay and is the
+same after the reboot. On the board, `stat -c %a /root` still prints `700`.
+If the warning appears, do not remove the old entry; copy the whole message
+and report it.
+
+**Result:** ______________
+
+### 3.13 The name is unchanged after the reboot
+
+**Commands** (on the board):
+
+```
+# cat /proc/sys/kernel/hostname
+# cat /etc/hostname
+# journalctl -b -u devctl-mdns-hostname.service --no-pager
+```
+
+**Must see.** The same `devices-controller-<id>` as in 3.1, in both files.
+The journal shows the service started and finished without a message: the
+file already had a name, so the script did nothing.
+
+**Result:** ______________
+
+### 3.14 zram swap: about half of the RAM
+
+**Commands**
+
+```
+# cat /proc/swaps
+# swapon --show
+# zramctl
+# grep MemTotal /proc/meminfo
+# systemctl status dev-zram0.swap zram-swap.service --no-pager
+# dmesg | grep -i zram
+```
+
+**Must see.** `/dev/zram0` is in `/proc/swaps` as a swap device (type
+`partition`) with a size of about half of `MemTotal` (the sizes are in KiB
+in `/proc/swaps` and `MemTotal`; the device is a few percent more than half,
+because the script passes the size in kB and zram rounds it to pages).
+`zramctl` shows `ALGORITHM` `lz4`. Both units are `active`. `dmesg` shows no
+error about zram and no attempt to load a module.
+
+**Result:** MemTotal ______ swap size ______ algorithm ______
+
+### 3.15 The watchdog is armed
+
+**Commands**
+
+```
+# systemctl show -p RuntimeWatchdogUSec
+# dmesg | grep -i -e watchdog -e wdt
+# cat /sys/class/watchdog/watchdog0/timeout /sys/class/watchdog/watchdog0/state
+# journalctl -b --no-pager | grep -i watchdog
+```
+
+**Must see.** `RuntimeWatchdogUSec=16s`. The kernel log has a line like
+`sunxi-wdt 1c20ca0.watchdog: Watchdog enabled (timeout=16 sec, nowayout=0)`.
+`timeout` prints `16` and `state` prints `active`: systemd (PID 1) has opened
+the watchdog and feeds it every 8 seconds. The journal lines from systemd
+(for example `Using hardware watchdog 'sunxi-wdt'` and `Set hardware watchdog
+to 16s`) may or may not be present. If `timeout` is not `16`, or the state
+is not `active`, copy all four outputs and report them.
+
+**Result:** ______________
+
+### 3.16 (Optional, resets the board) The watchdog fires
+
+This step stops systemd from running, on purpose, to see the board reset by
+itself. It ends with the board restarting. Skip it if you do not want that.
+Nothing was run to confirm that this method works on this board.
+
+**Do.** On the serial console, because SSH will drop:
+
+```
+# sync
+# kill -SEGV 1
+```
+
+systemd's crash handler freezes PID 1 without rebooting (its default). With
+nothing feeding the watchdog, the SoC resets the board about 16 seconds
+later.
+
+**Must see.** A line from systemd that says it caught a signal and is
+freezing (`Freezing execution.`), no further output, and then, within about
+30 seconds, the U-Boot start-up banner again. The board then boots into the
+login prompt as usual. If nothing happens within one minute, note the last
+console lines, power-cycle the board, and report it: the watchdog may not be
+armed, or `kill -SEGV 1` may not have frozen systemd on this system.
+
+**Result:** ______________ (seconds until restart: ______)
+
+### 3.17 Lost key: recovery from the serial console
+
+If the private key is lost, or the claim did not finish, the serial console
+gets the owner back in. This step does it once, on purpose, and claims again.
+
+**Do.** On the serial console, logged in:
+
+```
+# rm /root/.ssh/authorized_keys
+# sed -i 's/ -s"$/"/' /etc/default/dropbear
+# grep DROPBEAR /etc/default/dropbear
+# sync
+```
+
+(Without the `sed`, remove ` -s` from the `DROPBEAR_EXTRA_ARGS` line with
+any editor.) Then from the PC, which has the same host key as before so no
+warning is expected:
+
+```sh
+$ ssh root@devices-controller-<id>.local
+```
+
+**Must see.** `grep` shows `DROPBEAR_EXTRA_ARGS` with `-B` and without `-s`.
+The login claims again as in 3.9: a **new** private key and the line
+`Password login is now disabled for this device.` Save the new key. The old
+key no longer works (`Permission denied`), the new one does, and password
+login is refused as in 3.10.
+
+**Result:** ______________
+
+### 3.18 Degraded boot: SSH is refused, the serial console works
+
+This repeats the damage of 2.13: it overwrites the start of the `data`
+partition, so **`data` is lost** (the claim, the host key and the hostname
+file). Do it last.
+
+**Do.** Follow 2.13 from "**Do.**" up to and including the restart (the
+`dev=...` line, `dd`, `sync`, `echo b`) and do not press a key at the
+countdown. Log in on the serial console. Then:
+
+```
+# mountpoint /data
+# cat /proc/sys/kernel/hostname
+# ls /etc/hostname
+# systemctl --failed
+# systemctl status devctl-mdns-hostname.service dropbear.socket --no-pager
+```
+
+and from the PC:
+
+```sh
+$ ping -c 3 devices-controller-<id>.local
+$ ssh root@devices-controller-<id>.local
+```
+
+**Must see**
+
+- The serial console works and shows the `DEVCTL: ... DEGRADED BOOT` line.
+  `/data is not a mountpoint`.
+- The hostname is still `devices-controller-<id>` for this boot (the service
+  sets it from the MAC address even though `/etc` is read-only), and
+  `ls /etc/hostname` says `No such file or directory`.
+- `devctl-mdns-hostname.service` is `active (exited)` and is **not** failed;
+  `systemctl --failed` lists nothing. `dropbear.socket` is `inactive (dead)`
+  with `ConditionPathIsMountPoint=/data was not met`.
+- From the PC, `ping` may work (the network does not need `/data`), but `ssh`
+  is **refused** (`Connection refused`): Dropbear is off in a degraded boot.
+
+**Recover** as in 2.13 ("**Recover.**": zero the partition and reboot). The
+board comes back with a new, empty `data`: it is **unclaimed** again, has a
+new SSH host key, and the PC will warn about the changed host key. Remove the
+old entry with `ssh-keygen -R devices-controller-<id>.local` and, if you want
+to keep using the board, claim it again as in 3.9.
+
+**Result:** ______________
+
+---
+
+## Gate 3 summary
+
+| Step | Result |
+|---|---|
+| 3.1 First boot: no failed unit; name `devices-controller-<id>` (`<id>`) | |
+| 3.2 Ethernet: speed, DHCP address | |
+| 3.3 Wi-Fi: associated, DHCP address; `wlan1` down | |
+| 3.4 `wlan0` address the same across three reboots (source) | |
+| 3.5 Default route prefers Ethernet, and Wi-Fi takes over without it | |
+| 3.6 Clock synchronised | |
+| 3.7 `.local` name resolves; one mDNS responder; SSH service advertised | |
+| 3.8 Serial login does not claim; `/root` is `700` | |
+| 3.9 First SSH login: key shown once, confirming line seen | |
+| 3.10 Password login refused | |
+| 3.11 Key works | |
+| 3.12 Reboot: key accepted, no host-key warning | |
+| 3.13 Name unchanged after the reboot | |
+| 3.14 zram swap: size, lz4 | |
+| 3.15 Watchdog armed (16 s) | |
+| 3.16 (optional) Watchdog fires: restart after (seconds) | |
+| 3.17 Lost-key recovery: claims again with a new key | |
+| 3.18 Degraded boot: SSH refused, serial works, no failed unit | |

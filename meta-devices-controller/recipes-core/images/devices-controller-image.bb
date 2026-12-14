@@ -39,6 +39,17 @@ IMAGE_INSTALL += "kernel-module-8189fs wireless-regdb-static"
 # claim of the device by its owner on the first SSH login.
 IMAGE_INSTALL += "dropbear devctl-ssh-bootstrap"
 
+# Network: systemd-networkd, systemd-resolved and wpa_supplicant configuration
+# for eth0 and wlan0 (devctl-network), wpa_supplicant itself and iw.
+# Name and discovery: the hostname from the eth0 MAC address and the SSH
+# advertisement, answered by Avahi (devctl-mdns). zram: compressed RAM swap.
+# The watchdog needs no package: systemd-conf carries its setting.
+IMAGE_INSTALL += "devctl-network devctl-mdns zram wpa-supplicant iw"
+
+# xmllint validates the Avahi service files (devctl_check_avahi in
+# classes/devctl-image-checks.bbclass).
+DEPENDS += "libxml2-native"
+
 # The root file system is read-only: the mount point must be in the image.
 devctl_create_data_mountpoint() {
     install -d -m 0755 ${IMAGE_ROOTFS}${OVERLAYFS_ETC_MOUNT_POINT}

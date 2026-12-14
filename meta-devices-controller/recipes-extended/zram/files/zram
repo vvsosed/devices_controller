@@ -1,0 +1,13 @@
+# Devices Controller: zram swap settings. Sourced by upstream's
+# zram-swap-init (/usr/libexec/zram-swap-init), after it sets its own defaults,
+# so these assignments win.
+#
+# Size of the zram device: percent of MemTotal. The device size is the ceiling
+# for uncompressed data held in it, so a worst case of incompressible pages
+# would use that much real RAM. At 50 percent that worst case stays
+# within half of the board's RAM.
+ZRAM_SIZE_PERCENT=50
+
+# lz4: the cheapest compressor in CPU time, and the one the kernel is built
+# with (CONFIG_ZRAM_BACKEND_LZ4=y).
+ZRAM_ALGORITHM=lz4

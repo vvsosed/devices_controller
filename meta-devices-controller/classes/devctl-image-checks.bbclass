@@ -40,6 +40,12 @@ devctl_image_checks() {
 	devctl_check_dropbear
 	devctl_check_ssh_claim
 	devctl_check_root_overlay_mode
+	devctl_check_network
+	devctl_check_hostname
+	devctl_check_avahi
+	devctl_check_one_mdns_responder
+	devctl_check_zram
+	devctl_check_watchdog
 	if [ "$devctl_failures" -gt 0 ]; then
 		bbfatal "devctl-image-checks: $devctl_failures problem(s) in the root file system, listed above"
 	fi
@@ -335,6 +341,274 @@ devctl_check_root_overlay_mode() {
 	fi
 	if [ "$mode" != "DirectoryMode=0700" ]; then
 		devctl_check_failed "root.mount.d does not set DirectoryMode=0700: /root would be 0755 on a normal boot"
+	fi
+}
+
+# The network configuration (recipes-connectivity/devctl-network) and the
+# programs it drives: the .network files for eth0 and wlan0, the Wi-Fi
+# configuration (0600: it holds the passphrase), systemd-networkd and
+# systemd-resolved and wpa_supplicant@wlan0 enabled, wpa_supplicant and iw
+# installed. The driver's second interface, wlan1, is not configured and
+# nothing waits for it: no unit, .network file or drop-in may name it.
+devctl_check_network() {
+	for f in ${sysconfdir}/systemd/network/10-ethernet.network ${sysconfdir}/systemd/network/25-wireless.network; do
+		if [ -f "${IMAGE_ROOTFS}$f" ]; then
+			bbplain "devctl-image-checks: $f: present"
+		else
+			bbplain "devctl-image-checks: $f: missing"
+			devctl_check_failed "$f is missing"
+		fi
+	done
+	conf=${IMAGE_ROOTFS}${sysconfdir}/wpa_supplicant/wpa_supplicant-wlan0.conf
+	if [ -f "$conf" ] && [ ! -L "$conf" ]; then
+		mode=$(stat -c %a "$conf")
+		bbplain "devctl-image-checks: wpa_supplicant-wlan0.conf: regular file, mode $mode"
+		if [ "$mode" != 600 ]; then
+			devctl_check_failed "wpa_supplicant-wlan0.conf has mode $mode, not 600: it holds the Wi-Fi passphrase"
+		fi
+	else
+		bbplain "devctl-image-checks: wpa_supplicant-wlan0.conf: missing or not a regular file"
+		devctl_check_failed "${sysconfdir}/wpa_supplicant/wpa_supplicant-wlan0.conf is missing or not a regular file"
+	fi
+	for unit in systemd-networkd.service systemd-resolved.service; do
+		devctl_check_enabled $unit
+	done
+	devctl_check_enabled wpa_supplicant@wlan0.service
+	for tool in wpa_supplicant iw; do
+		devctl_check_tool $tool
+	done
+	named=$(grep -rIl 'wlan1' ${IMAGE_ROOTFS}${sysconfdir}/systemd ${IMAGE_ROOTFS}${nonarch_libdir}/systemd/network ${IMAGE_ROOTFS}${nonarch_libdir}/systemd/system ${IMAGE_ROOTFS}${nonarch_libdir}/systemd/system.conf.d 2>/dev/null || true)
+	if [ -n "$named" ]; then
+		bbplain "devctl-image-checks: files naming wlan1: $(echo $named)"
+		devctl_check_failed "wlan1 is named in $(echo $named): only wlan0 is configured and nothing may wait for wlan1"
+	else
+		bbplain "devctl-image-checks: files naming wlan1: none"
+	fi
+}
+
+# devctl_check_enabled <unit>: the unit is enabled, that is a link to it in
+# some <target>.wants directory of ${sysconfdir}/systemd/system.
+devctl_check_enabled() {
+	links=$(find ${IMAGE_ROOTFS}${sysconfdir}/systemd/system -name "$1" -type l -printf '%h ' 2>/dev/null || true)
+	if [ -n "$links" ]; then
+		bbplain "devctl-image-checks: $1: enabled in $(for l in $links; do basename $l; done | tr '\n' ' ')"
+	else
+		bbplain "devctl-image-checks: $1: not enabled"
+		devctl_check_failed "$1 is not enabled (no link to it under ${sysconfdir}/systemd/system)"
+	fi
+}
+
+# devctl_check_tool <name>: a program of that name is in the image's command
+# directories (/bin and /sbin are links to them in this usrmerge image), as a
+# file (a package) or as a link (a BusyBox applet is a link to busybox: the
+# link is only looked for, not followed, because a link with an absolute
+# target would be resolved on the build host).
+devctl_check_tool() {
+	found=""
+	for dir in ${bindir} ${sbindir}; do
+		if [ -e "${IMAGE_ROOTFS}$dir/$1" ] || [ -L "${IMAGE_ROOTFS}$dir/$1" ]; then
+			found="$found $dir/$1"
+		fi
+	done
+	if [ -n "$found" ]; then
+		bbplain "devctl-image-checks: program $1:$found"
+	else
+		bbplain "devctl-image-checks: program $1: not found"
+		devctl_check_failed "program $1 is not in the image"
+	fi
+}
+
+# The hostname (recipes-connectivity/devctl-mdns): the image ships no
+# /etc/hostname, or the file would win over the name made from the MAC address
+# (/etc is an overlay, and the script only acts when the file is empty or
+# missing). The script, its unit and the programs the script runs are there;
+# the unit is enabled, is ordered before Avahi (which announces the name) and
+# before networkd (whose DHCP requests carry it; networkd starts after
+# network-pre.target), and has no default dependencies, which would put it
+# after sysinit.target.
+devctl_check_hostname() {
+	hn=${IMAGE_ROOTFS}${sysconfdir}/hostname
+	if [ -e "$hn" ] || [ -L "$hn" ]; then
+		bbplain "devctl-image-checks: ${sysconfdir}/hostname: present: $(cat "$hn" 2>/dev/null || true)"
+		devctl_check_failed "${sysconfdir}/hostname is in the image: the device would never get its MAC-derived name (hostname = \"\" in base-files_%.bbappend)"
+	else
+		bbplain "devctl-image-checks: ${sysconfdir}/hostname: absent"
+	fi
+	script=${libexecdir}/devctl-mdns/set-hostname
+	if [ -f "${IMAGE_ROOTFS}$script" ] && [ -x "${IMAGE_ROOTFS}$script" ]; then
+		bbplain "devctl-image-checks: $script: executable file"
+	else
+		bbplain "devctl-image-checks: $script: missing or not executable"
+		devctl_check_failed "$script is missing or not executable"
+	fi
+	for tool in hostname tr cat; do
+		devctl_check_tool $tool
+	done
+	unit=${IMAGE_ROOTFS}${systemd_system_unitdir}/devctl-mdns-hostname.service
+	if [ -f "$unit" ]; then
+		bbplain "devctl-image-checks: devctl-mdns-hostname.service: $(grep -E '^(DefaultDependencies|After|Before|Wants|ExecStart)=' "$unit" | tr '\n' ';')"
+		for pattern in '^DefaultDependencies=no$' '^Before=(.* )?network-pre\.target( |$)' '^Before=(.* )?systemd-networkd\.service( |$)' '^Before=(.* )?avahi-daemon\.service( |$)' '^Wants=network-pre\.target$'; do
+			if ! grep -qE "$pattern" "$unit"; then
+				devctl_check_failed "devctl-mdns-hostname.service has no line matching $pattern"
+			fi
+		done
+		if ! grep -qxF "ExecStart=$script" "$unit"; then
+			devctl_check_failed "devctl-mdns-hostname.service does not run $script"
+		fi
+	else
+		bbplain "devctl-image-checks: devctl-mdns-hostname.service: missing"
+		devctl_check_failed "${systemd_system_unitdir}/devctl-mdns-hostname.service is missing"
+	fi
+	devctl_check_enabled devctl-mdns-hostname.service
+}
+
+# Avahi, the one mDNS responder: its unit is in the image and enabled, and
+# every service file it will publish is valid against its own DTD (a file that
+# is not is silently ignored by avahi-daemon). The advertisement of the SSH
+# service must be among them. xmllint comes from libxml2-native in the image
+# recipe's DEPENDS.
+devctl_check_avahi() {
+	unit=${IMAGE_ROOTFS}${systemd_system_unitdir}/avahi-daemon.service
+	if [ -f "$unit" ]; then
+		bbplain "devctl-image-checks: avahi-daemon.service: $(grep -E '^(After|Before|Wants|Requires)=' "$unit" | tr '\n' ';')"
+	else
+		bbplain "devctl-image-checks: avahi-daemon.service: missing"
+		devctl_check_failed "${systemd_system_unitdir}/avahi-daemon.service is missing"
+	fi
+	devctl_check_enabled avahi-daemon.service
+	dtd=${IMAGE_ROOTFS}${datadir}/avahi/avahi-service.dtd
+	svc=${IMAGE_ROOTFS}${sysconfdir}/avahi/services
+	if [ ! -f "$dtd" ]; then
+		bbplain "devctl-image-checks: avahi-service.dtd: missing"
+		devctl_check_failed "${datadir}/avahi/avahi-service.dtd is missing"
+		return 0
+	fi
+	if ! command -v xmllint >/dev/null 2>&1; then
+		devctl_check_failed "xmllint is not available (libxml2-native in the image recipe's DEPENDS): the Avahi service files cannot be validated"
+		return 0
+	fi
+	if [ ! -f "$svc/devctl-ssh.service" ]; then
+		bbplain "devctl-image-checks: ${sysconfdir}/avahi/services/devctl-ssh.service: missing"
+		devctl_check_failed "${sysconfdir}/avahi/services/devctl-ssh.service (the SSH advertisement) is missing"
+	fi
+	for f in "$svc"/*.service; do
+		[ -f "$f" ] || continue
+		if out=$(xmllint --noout --dtdvalid "$dtd" "$f" 2>&1); then
+			bbplain "devctl-image-checks: ${sysconfdir}/avahi/services/$(basename "$f"): valid against avahi-service.dtd"
+		else
+			bbplain "devctl-image-checks: ${sysconfdir}/avahi/services/$(basename "$f"): invalid: $out"
+			devctl_check_failed "${sysconfdir}/avahi/services/$(basename "$f") is not valid against avahi-service.dtd: $out"
+		fi
+	done
+}
+
+# Exactly one mDNS responder: Avahi. systemd-resolved can also answer mDNS (and
+# LLMNR) on a link, and two responders for <name>.local conflict. It does so
+# only when its build default is on (-Ddefault-mdns, which oe-core's systemd
+# recipe sets to no when the zeroconf distro feature is on) or when
+# MulticastDNS= is set to yes or resolve, globally in resolved.conf or per
+# link in a .network file. Checked: the distro feature, and no such setting in
+# the configuration the image ships.
+devctl_check_one_mdns_responder() {
+	zeroconf="${@bb.utils.contains('DISTRO_FEATURES', 'zeroconf', 'on', 'off', d)}"
+	bbplain "devctl-image-checks: distro feature zeroconf (systemd -Ddefault-mdns=no -Ddefault-llmnr=no): $zeroconf"
+	if [ "$zeroconf" != on ]; then
+		devctl_check_failed "the zeroconf distro feature is off: systemd-resolved would answer mDNS itself, next to Avahi"
+	fi
+	settings=$(grep -rIiE --include='*.network' --include='*.conf' --include='*.link' --include='*.netdev' '^[[:space:]]*(MulticastDNS|LLMNR)=' ${IMAGE_ROOTFS}${sysconfdir}/systemd ${IMAGE_ROOTFS}${nonarch_libdir}/systemd 2>/dev/null || true)
+	if [ -n "$settings" ]; then
+		bbplain "devctl-image-checks: MulticastDNS=/LLMNR= settings: $(echo "$settings" | sed "s#${IMAGE_ROOTFS}##" | tr '\n' ';')"
+		# systemd ships one such file, 80-wifi-adhoc.network: it matches only
+		# an interface in ad-hoc mode, which nothing here creates (wlan0 is a
+		# station and is matched by name by 25-wireless.network first). It is
+		# accepted if it still has that match.
+		bad=""
+		for line in $(echo "$settings" | grep -ivE '=[[:space:]]*(no|false|0|off)[[:space:]]*$' || true); do
+			file=$(echo "$line" | cut -d: -f1)
+			if [ "$(basename "$file")" = 80-wifi-adhoc.network ] && grep -qxF 'WLANInterfaceType=ad-hoc' "$file"; then
+				bbplain "devctl-image-checks: accepted, matches only ad-hoc interfaces: $(echo "$line" | sed "s#${IMAGE_ROOTFS}##")"
+			else
+				bad="$bad $line"
+			fi
+		done
+		if [ -n "$bad" ]; then
+			devctl_check_failed "mDNS or LLMNR is turned on in the systemd configuration, next to Avahi: $(echo "$bad" | sed "s#${IMAGE_ROOTFS}##")"
+		fi
+	else
+		bbplain "devctl-image-checks: MulticastDNS=/LLMNR= settings: none"
+	fi
+}
+
+# zram swap (oe-core's meta-oe zram recipe plus recipes-extended/zram). The
+# kernel has zram built in, so no module is loaded: zram.ko is not in the
+# image. zram-swap-init sources /etc/default/zram after its own defaults, and
+# the values that file gives (read here by sourcing it as the script does)
+# must be 50 percent and lz4. Every program the scripts and units call is
+# in the image, and swap is enabled through swap.target.
+devctl_check_zram() {
+	init=${IMAGE_ROOTFS}${libexecdir}/zram-swap-init
+	defaults=${IMAGE_ROOTFS}${sysconfdir}/default/zram
+	if [ -f "$init" ] && [ -x "$init" ]; then
+		bbplain "devctl-image-checks: ${libexecdir}/zram-swap-init: executable file"
+		for word in '\. /etc/default/zram' 'ZRAM_SIZE_PERCENT' 'ZRAM_ALGORITHM'; do
+			if ! grep -q "$word" "$init"; then
+				devctl_check_failed "${libexecdir}/zram-swap-init does not contain $word: the settings in /etc/default/zram would not take effect"
+			fi
+		done
+	else
+		bbplain "devctl-image-checks: ${libexecdir}/zram-swap-init: missing or not executable"
+		devctl_check_failed "${libexecdir}/zram-swap-init is missing or not executable"
+	fi
+	if [ -f "$defaults" ]; then
+		effective=$(sh -c 'ZRAM_SIZE_PERCENT=100; ZRAM_ALGORITHM=lz4; . "$1"; echo "$ZRAM_SIZE_PERCENT $ZRAM_ALGORITHM"' sh "$defaults" 2>&1 || true)
+		bbplain "devctl-image-checks: /etc/default/zram as zram-swap-init reads it: ZRAM_SIZE_PERCENT ZRAM_ALGORITHM = $effective"
+		if [ "$effective" != "50 lz4" ]; then
+			devctl_check_failed "/etc/default/zram gives '$effective', not '50 lz4' (ZRAM_SIZE_PERCENT ZRAM_ALGORITHM)"
+		fi
+	else
+		bbplain "devctl-image-checks: ${sysconfdir}/default/zram: missing"
+		devctl_check_failed "${sysconfdir}/default/zram is missing"
+	fi
+	for f in ${systemd_system_unitdir}/zram-swap.service ${systemd_system_unitdir}/dev-zram0.swap; do
+		if [ -f "${IMAGE_ROOTFS}$f" ]; then
+			bbplain "devctl-image-checks: $f: present"
+		else
+			bbplain "devctl-image-checks: $f: missing"
+			devctl_check_failed "$f is missing"
+		fi
+	done
+	devctl_check_enabled dev-zram0.swap
+	for tool in zramctl mkswap swapon swapoff grep awk; do
+		devctl_check_tool $tool
+	done
+	modules=${IMAGE_ROOTFS}${nonarch_base_libdir}/modules
+	ko=$(find "$modules" -name 'zram.ko*' -printf '%P ' 2>/dev/null || true)
+	if [ -n "$ko" ]; then
+		bbplain "devctl-image-checks: zram.ko in ${nonarch_base_libdir}/modules: $ko"
+		devctl_check_failed "zram.ko is in the image ($ko): zram is built into the kernel and nothing may load it"
+	else
+		bbplain "devctl-image-checks: zram.ko in ${nonarch_base_libdir}/modules: none"
+	fi
+	builtin=$(cat "$modules"/*/modules.builtin 2>/dev/null | grep -E '(^|/)zram\.ko$' || true)
+	bbplain "devctl-image-checks: modules.builtin lines for zram: ${builtin:-none}"
+}
+
+# The hardware watchdog, armed by systemd (PID 1) with RuntimeWatchdogSec.
+# 16 s is the longest timeout the SoC's watchdog driver accepts
+# (drivers/watchdog/sunxi_wdt.c, WDT_MAX_TIMEOUT). Every assignment in the
+# configuration the image ships must say 16 (16s is the same), and at least
+# one must exist.
+devctl_check_watchdog() {
+	lines=$(grep -rIE --include='*.conf' '^[[:space:]]*RuntimeWatchdogSec=' ${IMAGE_ROOTFS}${nonarch_libdir}/systemd/system.conf.d ${IMAGE_ROOTFS}${sysconfdir}/systemd/system.conf.d ${IMAGE_ROOTFS}${sysconfdir}/systemd/system.conf 2>/dev/null || true)
+	if [ -z "$lines" ]; then
+		bbplain "devctl-image-checks: RuntimeWatchdogSec: not set"
+		devctl_check_failed "RuntimeWatchdogSec= is not set in any system.conf drop-in: the hardware watchdog would not be armed"
+		return 0
+	fi
+	bbplain "devctl-image-checks: RuntimeWatchdogSec: $(echo "$lines" | sed "s#${IMAGE_ROOTFS}##" | tr '\n' ';')"
+	other=$(echo "$lines" | grep -vE '=[[:space:]]*16s?[[:space:]]*$' || true)
+	if [ -n "$other" ]; then
+		devctl_check_failed "RuntimeWatchdogSec= is not 16 in: $(echo "$other" | sed "s#${IMAGE_ROOTFS}##" | tr '\n' ';')"
 	fi
 }
 

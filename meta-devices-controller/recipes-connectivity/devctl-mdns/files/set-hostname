@@ -1,0 +1,89 @@
+#!/bin/sh
+# Names the device devices-controller-<last six hex digits of the eth0 MAC
+# address>, for example devices-controller-a1b2c3, so that Avahi can answer
+# for <name>.local and two boards on one network do not collide.
+#
+# The on-SoC Ethernet interface is called eth0 by the kernel and end0 once
+# udev has applied its predictable names: both are accepted, eth0 first.
+# Only that interface names the device, never the Wi-Fi one.
+#
+# The name is written to /etc/hostname once and kept: when that file already
+# has content the script does nothing (systemd has already set the hostname
+# from it). /etc is the overlay on /data, so the name survives reboots and
+# slot switches.
+#
+# Fallback: when no usable eth0 address turns up within
+# DEVCTL_MDNS_RETRY_SECONDS (a missing interface, an unreadable, malformed or
+# all-zero address), the device is called devices-controller for this boot
+# and /etc/hostname is NOT written, so the next boot tries again instead of
+# keeping a name that is the same on every board.
+#
+# Degraded boot: /etc is read-only, the write fails, and the kernel hostname
+# is set anyway for this boot. That is not an error: the script exits 0, so
+# the unit does not fail.
+#
+# The DEVCTL_MDNS_* variables are test seams; they default to the real system
+# paths and are only overridden by tests/test-set-hostname.sh.
+set -u
+
+: "${DEVCTL_MDNS_NET_SYS:=/sys/class/net}"
+: "${DEVCTL_MDNS_HOSTNAME_FILE:=/etc/hostname}"
+: "${DEVCTL_MDNS_SET_KERNEL_HOSTNAME:=1}"
+: "${DEVCTL_MDNS_RETRY_SECONDS:=10}"
+
+PREFIX=devices-controller-
+FALLBACK_NAME=devices-controller
+
+log() {
+	logger -t devctl-mdns "$*" 2>/dev/null || true
+}
+
+if [ -f "$DEVCTL_MDNS_HOSTNAME_FILE" ] && [ -s "$DEVCTL_MDNS_HOSTNAME_FILE" ]; then
+	exit 0
+fi
+
+# find_mac - print the address of the first of eth0, end0 that has a readable,
+# well-formed (six hex pairs) address that is not all zero; fail if none has.
+find_mac() {
+	for nic in eth0 end0; do
+		addr=$(cat "$DEVCTL_MDNS_NET_SYS/$nic/address" 2>/dev/null) || continue
+		case "$addr" in
+		[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]) ;;
+		*) continue ;;
+		esac
+		[ "$addr" = "00:00:00:00:00:00" ] && continue
+		printf '%s\n' "$addr"
+		return 0
+	done
+	return 1
+}
+
+mac=""
+i=0
+while :; do
+	mac=$(find_mac) && break
+	[ "$i" -lt "$DEVCTL_MDNS_RETRY_SECONDS" ] || break
+	i=$((i + 1))
+	sleep 1
+done
+
+if [ -n "$mac" ]; then
+	hex=$(printf '%s' "$mac" | tr -d ':' | tr 'A-F' 'a-f')
+	name="${PREFIX}${hex#??????}"
+	persist=1
+else
+	log "no usable eth0 address after ${DEVCTL_MDNS_RETRY_SECONDS}s, using '$FALLBACK_NAME' for this boot only"
+	name="$FALLBACK_NAME"
+	persist=0
+fi
+
+if [ "$persist" = 1 ]; then
+	if ! { printf '%s\n' "$name" > "$DEVCTL_MDNS_HOSTNAME_FILE"; } 2>/dev/null; then
+		log "cannot write $DEVCTL_MDNS_HOSTNAME_FILE (read-only /etc in a degraded boot?): '$name' is set for this boot only"
+	fi
+fi
+
+if [ "$DEVCTL_MDNS_SET_KERNEL_HOSTNAME" = "1" ]; then
+	hostname "$name"
+fi
+exit 0
