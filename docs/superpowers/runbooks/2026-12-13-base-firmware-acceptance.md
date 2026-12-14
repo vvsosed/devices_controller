@@ -5,7 +5,7 @@ stages in order; each one needs the previous one to have passed. If a step does
 not show what it must, stop there, write down what you saw (copy the console
 output), and take it back to the builder.
 
-Stages 0 and 1 and steps 2.2, 2.4 to 2.8 and 2.11 were run on the board on
+Stages 0 and 1 and steps 2.2 and 2.4 to 2.11 were run on the board on
 2026-12-14; their results below are taken from the console output of that
 run. Nothing else in this runbook has been run on the board yet. "Must see"
 says what the design expects; "Result" is for what you actually saw.
@@ -25,7 +25,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2, 2.4 to 2.8 and 2.11 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.11 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -838,7 +838,10 @@ three dates and times (they may differ by a second; the board has no
 battery-backed clock, so the date itself may be wrong). Write them down:
 2.10 looks for them.
 
-**Result:** ______________ (times written: ______________)
+**Result:** (2026-12-14) The three files were written: read back after the
+reboot of 2.10, each holds `Fri Mar 13 15:41:30 UTC 2026`. The output of
+`touch /x` was not recorded. (times written:
+`Fri Mar 13 15:41:30 UTC 2026`, the same in all three)
 
 ### 2.10 Second boot: nothing formatted, files kept
 
@@ -860,7 +863,9 @@ Then:
 **Must see.** `/data is a mountpoint`, and the three files hold the times
 you wrote down in 2.9.
 
-**Result:** ______________ (e2fsck exit code: ______)
+**Result:** (2026-12-14) After the reboot: `/data is a mountpoint`, and
+the three files hold the time written in 2.9. The console lines of that boot
+were not recorded. (e2fsck exit code: ______)
 
 ### 2.11 The USB bridge, and whether it uses UAS
 
@@ -1078,8 +1083,8 @@ ______________ ; `uptime` ______________ ; errors ______________
 | 2.6 U-Boot update refuses the `.squashfs` | PASS |
 | 2.7 First boot: `data` created, login, `/data`, `/etc`, `/root` mounted (failed units) | PASS; one failed unit on the image of `b67edde`, `systemd-networkd-persistent-storage.service`; none on the image of `70b4523` |
 | 2.8 mtd0 size and erasesize, `fw_printenv` | FAIL on the image of `b67edde` (no `/dev/mtd0`); PASS on the image of `70b4523`: size 2097152, erasesize 4096, `fw_printenv` reads the environment |
-| 2.9 Root read-only; `/data`, `/etc`, `/root` writable | |
-| 2.10 Second boot: nothing formatted, files kept | |
+| 2.9 Root read-only; `/data`, `/etc`, `/root` writable | The three files were written; `touch /x` not recorded |
+| 2.10 Second boot: nothing formatted, files kept | Files kept; console lines (e2fsck exit code) not recorded |
 | 2.11 USB bridge ID, UAS yes/no, quirk needed | `152d:0578`, UAS no, no quirk needed |
 | 2.12 Re-provisioning empties `/data` | |
 | 2.13 Damaged `data`: degraded boot, nothing formatted, login works; recovered | |
