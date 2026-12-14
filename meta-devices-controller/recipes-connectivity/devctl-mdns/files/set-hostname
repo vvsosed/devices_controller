@@ -1,18 +1,20 @@
 #!/bin/sh
-# Names the device devices-controller-<last six hex digits of the eth0 MAC
+# Names the device devices-controller-<last six hex digits of the Ethernet MAC
 # address>, for example devices-controller-a1b2c3, so that Avahi can answer
 # for <name>.local and two boards on one network do not collide.
 #
 # The on-SoC Ethernet interface is called eth0 by the kernel and end0 once
-# udev has applied its predictable names: both are accepted, eth0 first.
-# Only that interface names the device, never the Wi-Fi one.
+# udev has applied its predictable names: both are accepted, end0 first (once
+# the on-SoC NIC is end0, the free name eth0 can go to a USB Ethernet dongle).
+# An interface whose sysfs "device" link leads into a USB device is never
+# used. Only the on-SoC interface names the device, never the Wi-Fi one.
 #
 # The name is written to /etc/hostname once and kept: when that file already
 # has content the script does nothing (systemd has already set the hostname
 # from it). /etc is the overlay on /data, so the name survives reboots and
 # slot switches.
 #
-# Fallback: when no usable eth0 address turns up within
+# Fallback: when no usable on-SoC Ethernet address turns up within
 # DEVCTL_MDNS_RETRY_SECONDS (a missing interface, an unreadable, malformed or
 # all-zero address), the device is called devices-controller for this boot
 # and /etc/hostname is NOT written, so the next boot tries again instead of
@@ -42,10 +44,14 @@ if [ -f "$DEVCTL_MDNS_HOSTNAME_FILE" ] && [ -s "$DEVCTL_MDNS_HOSTNAME_FILE" ]; t
 	exit 0
 fi
 
-# find_mac - print the address of the first of eth0, end0 that has a readable,
-# well-formed (six hex pairs) address that is not all zero; fail if none has.
+# find_mac - print the address of the first of end0, eth0 that is not a USB
+# device and has a readable, well-formed (six hex pairs) address that is not
+# all zero; fail if none has.
 find_mac() {
-	for nic in eth0 end0; do
+	for nic in end0 eth0; do
+		case "$(readlink -f "$DEVCTL_MDNS_NET_SYS/$nic/device" 2>/dev/null)" in
+		*/usb[0-9]*) continue ;;
+		esac
 		addr=$(cat "$DEVCTL_MDNS_NET_SYS/$nic/address" 2>/dev/null) || continue
 		case "$addr" in
 		[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]) ;;
@@ -72,7 +78,7 @@ if [ -n "$mac" ]; then
 	name="${PREFIX}${hex#??????}"
 	persist=1
 else
-	log "no usable eth0 address after ${DEVCTL_MDNS_RETRY_SECONDS}s, using '$FALLBACK_NAME' for this boot only"
+	log "no usable on-SoC Ethernet address after ${DEVCTL_MDNS_RETRY_SECONDS}s, using '$FALLBACK_NAME' for this boot only"
 	name="$FALLBACK_NAME"
 	persist=0
 fi

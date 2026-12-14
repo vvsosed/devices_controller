@@ -31,6 +31,9 @@ fresh_env() {
 printf '%s\n' "\$*" >> "$WORK/hostname.log"
 STUB
 	chmod +x "$WORK/bin/hostname"
+	# Stub "logger": nothing may reach the developer's syslog.
+	printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/logger"
+	chmod +x "$WORK/bin/logger"
 	PATH="$WORK/bin:$ORIG_PATH"
 	export PATH
 	export DEVCTL_MDNS_NET_SYS="$WORK/sys"
@@ -72,10 +75,40 @@ check "lower-case MAC" "devices-controller-aabbcc" "$(cat "$DEVCTL_MDNS_HOSTNAME
 fresh_env; fake_nic end0 00:11:22:aa:bb:cd; run_script
 check "NIC named end0" "devices-controller-aabbcd" "$(cat "$DEVCTL_MDNS_HOSTNAME_FILE")"
 
-# --- eth0 wins over end0 and is the only source: not the Wi-Fi address --------
+# --- end0 wins over eth0 (once the on-SoC NIC is renamed end0, a dongle can be
+# eth0); only wired on-SoC names count, never the Wi-Fi address ---------------
 fresh_env; fake_nic end0 00:11:22:00:00:01; fake_nic eth0 00:11:22:00:00:02
 fake_nic wlan0 de:ad:be:ef:00:11; run_script
-check "eth0 preferred over end0" "devices-controller-000002" "$(cat "$DEVCTL_MDNS_HOSTNAME_FILE")"
+check "end0 preferred over eth0" "devices-controller-000001" "$(cat "$DEVCTL_MDNS_HOSTNAME_FILE")"
+
+# fake_usb <name>: makes the interface's "device" link lead into a USB device.
+fake_usb() {
+	mkdir -p "$WORK/devices/usb1/1-1/1-1:1.0"
+	ln -s "$WORK/devices/usb1/1-1/1-1:1.0" "$WORK/sys/$1/device"
+}
+# fake_soc <name>: the "device" link leads to the on-SoC Ethernet controller.
+fake_soc() {
+	mkdir -p "$WORK/devices/platform/soc/1c30000.ethernet"
+	ln -s "$WORK/devices/platform/soc/1c30000.ethernet" "$WORK/sys/$1/device"
+}
+
+# an eth0 that is a USB dongle never names the board
+fresh_env; fake_nic eth0 00:11:22:00:00:09; fake_usb eth0; run_script
+check "USB eth0 only: kernel hostname" "devices-controller" "$(content "$WORK/hostname.log")"
+check "USB eth0 only: file not written" "(none)" "$(content "$DEVCTL_MDNS_HOSTNAME_FILE")"
+
+# a dongle as eth0 next to the on-SoC end0: end0 names the board
+fresh_env; fake_nic end0 00:11:22:00:00:01; fake_soc end0
+fake_nic eth0 00:11:22:00:00:09; fake_usb eth0; run_script
+check "USB eth0 and SoC end0" "devices-controller-000001" "$(cat "$DEVCTL_MDNS_HOSTNAME_FILE")"
+
+# eth0 alone, on the SoC (the kernel name before udev renames it)
+fresh_env; fake_nic eth0 00:11:22:00:00:02; fake_soc eth0; run_script
+check "SoC eth0 alone" "devices-controller-000002" "$(cat "$DEVCTL_MDNS_HOSTNAME_FILE")"
+
+# a USB end0 (not the on-SoC one) is refused too
+fresh_env; fake_nic end0 00:11:22:00:00:03; fake_usb end0; run_script
+check "USB end0 only: fallback" "devices-controller" "$(content "$WORK/hostname.log")"
 
 # --- no eth0 at all (only wlan0): fallback name for this boot, not saved ------
 fresh_env; fake_nic wlan0 de:ad:be:ef:00:11; run_script
@@ -107,9 +140,14 @@ check "malformed address: kernel hostname" "devices-controller" "$(content "$WOR
 fresh_env; fake_nic eth0 "02:42:ac:a1:b2"; run_script
 check "five-byte address: kernel hostname" "devices-controller" "$(content "$WORK/hostname.log")"
 
-# an unusable eth0 does not hide a good end0
-fresh_env; fake_nic eth0 00:00:00:00:00:00; fake_nic end0 00:11:22:aa:bb:ce; run_script
-check "all-zero eth0, good end0" "devices-controller-aabbce" "$(cat "$DEVCTL_MDNS_HOSTNAME_FILE")"
+# an unusable first candidate (end0) does not hide a good eth0: each way of
+# being unusable continues with the next interface
+fresh_env; mkdir -p "$WORK/sys/end0/address"; fake_nic eth0 00:11:22:aa:bb:ce; run_script
+check "unreadable end0, good eth0" "devices-controller-aabbce" "$(cat "$DEVCTL_MDNS_HOSTNAME_FILE")"
+fresh_env; fake_nic end0 "not-a-mac"; fake_nic eth0 00:11:22:aa:bb:cf; run_script
+check "malformed end0, good eth0" "devices-controller-aabbcf" "$(cat "$DEVCTL_MDNS_HOSTNAME_FILE")"
+fresh_env; fake_nic end0 00:00:00:00:00:00; fake_nic eth0 00:11:22:aa:bb:d0; run_script
+check "all-zero end0, good eth0" "devices-controller-aabbd0" "$(cat "$DEVCTL_MDNS_HOSTNAME_FILE")"
 
 # --- idempotent: an existing hostname is never overwritten --------------------
 fresh_env; printf 'already-set\n' > "$DEVCTL_MDNS_HOSTNAME_FILE"; fake_nic eth0 00:11:22:aa:bb:cc; run_script

@@ -940,12 +940,15 @@ last.
    range and the board gets its address from DHCP there too. The PC from
    which you run the `ssh` steps is on the same network.
 
-**The Ethernet interface's name.** The kernel calls it `eth0`; udev may rename
-it `end0`. Commands below use `$eth`, which you set once per login on the
-board (it holds whichever of the two exists):
+**The Ethernet interface's name.** The kernel calls the on-SoC interface
+`eth0`; udev may rename it `end0`. The board takes its name from the on-SoC
+interface only: it tries `end0` first, then `eth0`, and skips any interface
+that is a USB device (a USB Ethernet adapter can be `eth0` once the on-SoC
+one is `end0`; do not plug one in for this stage). Commands below use
+`$eth`, which you set once per login on the board (it holds that interface):
 
 ```
-# eth=$(for n in eth0 end0; do [ -e /sys/class/net/$n ] && echo $n && break; done); echo $eth
+# eth=$(for n in end0 eth0; do [ -e /sys/class/net/$n ] && ! readlink -f /sys/class/net/$n/device | grep -q /usb && echo $n && break; done); echo $eth
 ```
 
 **Wi-Fi.** The driver creates two interfaces, `wlan0` and `wlan1`. Only
@@ -980,7 +983,7 @@ new image. Log in on the serial console and run:
 - `devctl-mdns-hostname.service` is `active (exited)`.
 - If the hostname is just `devices-controller`, the board found no usable
   Ethernet address (none, unreadable, or all zero): the journal says so
-  (`no usable eth0 address after 10s`). Stop and report it with the output of
+  (`no usable on-SoC Ethernet address after 10s`). Stop and report it with the output of
   `ip -br link` and `cat /sys/class/net/*/address`.
 
 Write `<id>` down: **<id> = ______________**

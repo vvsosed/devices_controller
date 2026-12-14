@@ -347,7 +347,8 @@ devctl_check_root_overlay_mode() {
 # The network configuration (recipes-connectivity/devctl-network) and the
 # programs it drives: the .network files for eth0 and wlan0, the Wi-Fi
 # configuration (0600: it holds the passphrase), systemd-networkd and
-# systemd-resolved and wpa_supplicant@wlan0 enabled, wpa_supplicant and iw
+# systemd-resolved, systemd-timesyncd (the clock) and wpa_supplicant@wlan0
+# enabled, wpa_supplicant and iw
 # installed. The driver's second interface, wlan1, is not configured and
 # nothing waits for it: no unit, .network file or drop-in may name it.
 devctl_check_network() {
@@ -370,7 +371,7 @@ devctl_check_network() {
 		bbplain "devctl-image-checks: wpa_supplicant-wlan0.conf: missing or not a regular file"
 		devctl_check_failed "${sysconfdir}/wpa_supplicant/wpa_supplicant-wlan0.conf is missing or not a regular file"
 	fi
-	for unit in systemd-networkd.service systemd-resolved.service; do
+	for unit in systemd-networkd.service systemd-resolved.service systemd-timesyncd.service; do
 		devctl_check_enabled $unit
 	done
 	devctl_check_enabled wpa_supplicant@wlan0.service
@@ -386,15 +387,31 @@ devctl_check_network() {
 	fi
 }
 
-# devctl_check_enabled <unit>: the unit is enabled, that is a link to it in
-# some <target>.wants directory of ${sysconfdir}/systemd/system.
+# devctl_check_enabled <unit>: the unit is enabled, that is a link named like
+# it in some <target>.wants directory of ${sysconfdir}/systemd/system, and the
+# unit file exists in the image (${systemd_system_unitdir}; for an instance
+# such as wpa_supplicant@wlan0.service, the template wpa_supplicant@.service).
+# A link without a unit file, or a link that leads to another name, does not
+# count. The link target is only read, never followed: an absolute target
+# would be resolved on the build host.
 devctl_check_enabled() {
-	links=$(find ${IMAGE_ROOTFS}${sysconfdir}/systemd/system -name "$1" -type l -printf '%h ' 2>/dev/null || true)
+	unitfile=$(echo "$1" | sed 's/@[^.]*\./@./')
+	if [ ! -f "${IMAGE_ROOTFS}${systemd_system_unitdir}/$unitfile" ] && [ ! -f "${IMAGE_ROOTFS}${sysconfdir}/systemd/system/$unitfile" ]; then
+		bbplain "devctl-image-checks: $1: unit file $unitfile missing"
+		devctl_check_failed "$1: the unit file $unitfile is not in ${systemd_system_unitdir}"
+		return 0
+	fi
+	links=""
+	for l in $(find ${IMAGE_ROOTFS}${sysconfdir}/systemd/system -name "$1" -type l 2>/dev/null || true); do
+		if [ "$(basename "$(readlink "$l")")" = "$unitfile" ]; then
+			links="$links $(basename "$(dirname "$l")")"
+		fi
+	done
 	if [ -n "$links" ]; then
-		bbplain "devctl-image-checks: $1: enabled in $(for l in $links; do basename $l; done | tr '\n' ' ')"
+		bbplain "devctl-image-checks: $1: enabled in$links"
 	else
 		bbplain "devctl-image-checks: $1: not enabled"
-		devctl_check_failed "$1 is not enabled (no link to it under ${sysconfdir}/systemd/system)"
+		devctl_check_failed "$1 is not enabled (no link to $unitfile under ${sysconfdir}/systemd/system)"
 	fi
 }
 
@@ -429,7 +446,7 @@ devctl_check_tool() {
 devctl_check_hostname() {
 	hn=${IMAGE_ROOTFS}${sysconfdir}/hostname
 	if [ -e "$hn" ] || [ -L "$hn" ]; then
-		bbplain "devctl-image-checks: ${sysconfdir}/hostname: present: $(cat "$hn" 2>/dev/null || true)"
+		bbplain "devctl-image-checks: ${sysconfdir}/hostname: present ($(if [ -L "$hn" ]; then echo "symbolic link to $(readlink "$hn")"; else echo "$(cat "$hn" 2>/dev/null || true)"; fi))"
 		devctl_check_failed "${sysconfdir}/hostname is in the image: the device would never get its MAC-derived name (hostname = \"\" in base-files_%.bbappend)"
 	else
 		bbplain "devctl-image-checks: ${sysconfdir}/hostname: absent"
@@ -490,6 +507,11 @@ devctl_check_avahi() {
 	if [ ! -f "$svc/devctl-ssh.service" ]; then
 		bbplain "devctl-image-checks: ${sysconfdir}/avahi/services/devctl-ssh.service: missing"
 		devctl_check_failed "${sysconfdir}/avahi/services/devctl-ssh.service (the SSH advertisement) is missing"
+	fi
+	others=$(find "$svc" -mindepth 1 -maxdepth 1 ! -name devctl-ssh.service -printf '%f ' 2>/dev/null || true)
+	if [ -n "$others" ]; then
+		bbplain "devctl-image-checks: ${sysconfdir}/avahi/services also holds: $others"
+		devctl_check_failed "${sysconfdir}/avahi/services holds more than devctl-ssh.service ($others): only the SSH service is advertised"
 	fi
 	for f in "$svc"/*.service; do
 		[ -f "$f" ] || continue
@@ -578,7 +600,7 @@ devctl_check_zram() {
 		fi
 	done
 	devctl_check_enabled dev-zram0.swap
-	for tool in zramctl mkswap swapon swapoff grep awk; do
+	for tool in zramctl mkswap swapon swapoff grep awk modprobe; do
 		devctl_check_tool $tool
 	done
 	modules=${IMAGE_ROOTFS}${nonarch_base_libdir}/modules
