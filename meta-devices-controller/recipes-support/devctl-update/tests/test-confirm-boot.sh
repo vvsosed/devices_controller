@@ -7,7 +7,9 @@
 #                file per variable ($STUB_ENV). As libubootenv 0.3.7's tool
 #                does, a name that is not set prints an empty value and is not
 #                an error. Marker files model failures: .unreadable (every read
-#                fails) and .fail-<name> (reading <name> fails).
+#                fails, exit 243) and .fail-<name> (reading <name> fails, exit
+#                1); .fail-after-write-<name> makes reading <name> fail once
+#                fw_setenv has run.
 #   fw_setenv    logs its arguments and its standard input. With STUB_SETENV_RC
 #                set it exits with that status and changes nothing (the write
 #                failed), or, with STUB_SETENV_APPLY=1 as well, applies the
@@ -15,7 +17,8 @@
 #                written, marking the old one obsolete failed); with
 #                STUB_SETENV_NOAPPLY=1 it exits 0 and changes nothing;
 #                otherwise it applies the name=value lines of its input the
-#                way libubootenv's script mode does.
+#                way libubootenv's script mode does (of STUB_SETENV_INPUT
+#                instead, when set: a write that stored something else).
 # devctl-slot is a stub (DEVCTL_SLOT_BIN), answering "running" from
 # STUB_SLOT_RUNNING. The data mount point (DEVCTL_DATA_MOUNT) is /proc, always
 # a mount point on Linux, when the data partition is mounted, and an empty
@@ -91,7 +94,8 @@ if [ "${1:-}" = -n ]; then
 	shift
 fi
 for name in "$@"; do
-	if [ -e "$STUB_ENV/.fail-$name" ]; then
+	if [ -e "$STUB_ENV/.fail-$name" ] ||
+		{ [ -e "$STUB_ENV/.fail-after-write-$name" ] && [ -e "$STUB_ENV/.written" ]; }; then
 		echo "Cannot read environment" >&2
 		exit 1
 	fi
@@ -109,6 +113,7 @@ STUB
 cat > "$WORK/bin/fw_setenv" <<'STUB'
 #!/bin/sh
 echo "fw_setenv $*" >> "$STUB_LOG"
+touch "$STUB_ENV/.written"
 input=
 if [ "${1:-}" = -s ] && [ "${2:-}" = - ]; then
 	input=$(cat; echo x)
@@ -120,7 +125,8 @@ if [ -n "${STUB_SETENV_RC:-}" ] && [ "${STUB_SETENV_APPLY:-0}" != 1 ]; then
 	exit "$STUB_SETENV_RC"
 fi
 [ "${STUB_SETENV_NOAPPLY:-0}" = 1 ] && exit 0
-printf '%s' "$input" | while IFS= read -r line; do
+[ -n "${STUB_SETENV_INPUT:-}" ] && input=$STUB_SETENV_INPUT
+printf '%s\n' "$input" | while IFS= read -r line; do
 	case $line in
 	'#'*|'') continue ;;
 	*=*) ;;
@@ -146,7 +152,7 @@ cat > "$WORK/bin/devctl-slot" <<'STUB'
 echo "devctl-slot $*" >> "$STUB_LOG"
 case "${1:-}" in
 running)
-	[ -n "${STUB_SLOT_RUNNING:-}" ] || { echo "devctl-slot: no devctl.slot= on the kernel command line" >&2; exit 1; }
+	[ -n "${STUB_SLOT_RUNNING:-}" ] || { echo "devctl-slot: ${STUB_SLOT_ERROR:-no devctl.slot= on the kernel command line}" >&2; exit 1; }
 	echo "$STUB_SLOT_RUNNING"
 	;;
 *)
@@ -180,7 +186,7 @@ fresh_env() {
 	export DEVCTL_SLOT_BIN="$WORK/bin/devctl-slot"
 	export DEVCTL_DATA_MOUNT=/proc
 	export STUB_SLOT_RUNNING=B
-	unset STUB_SETENV_RC STUB_SETENV_NOAPPLY
+	unset STUB_SETENV_RC STUB_SETENV_NOAPPLY STUB_SLOT_ERROR
 	PATH="$WORK/bin:$ORIG_PATH"
 	export PATH
 }
@@ -252,10 +258,39 @@ env_unset upgrade_available
 run_confirm
 not_written "upgrade_available unset"
 
+# Any other value was not written by devctl-update. U-Boot reads
+# upgrade_available as a number (env_get_ulong, drivers/bootcount/bootcount_env.c)
+# and counts every start while it is not 0, then runs altbootcmd once bootcount
+# passes bootlimit; its devctl_fallback tests for "1" only. The script writes
+# nothing, says what U-Boot does with such a value, and fails the unit: the
+# board must not count towards a return to the other slot in silence.
+for value in 2 01 yes; do
+	fresh_env
+	env_set upgrade_available "$value"
+	run_confirm
+	check "upgrade_available=$value: exit 1 (the unit fails)" 1 "$RC"
+	check "upgrade_available=$value: fw_setenv not called" 0 "$(setenv_calls)"
+	check "upgrade_available=$value: one line of output" 1 "$(printf '%s\n' "$OUT" | grep -c 'confirm-boot:' || true)"
+	check_lacks "upgrade_available=$value: does not say there is no trial" "$OUT" "no update on trial"
+	check_lacks "upgrade_available=$value: does not say confirmed" "$OUT" "confirmed:"
+	check_contains "upgrade_available=$value: names the value" "$OUT" "upgrade_available is '$value', neither 0 nor 1"
+	check_contains "upgrade_available=$value: says U-Boot counts while it reads as a number other than 0" "$OUT" \
+		"while upgrade_available reads as a number other than 0, U-Boot counts every start in bootcount"
+	check_contains "upgrade_available=$value: says what U-Boot then starts, with the values" "$OUT" \
+		"starts the slot devctl_slot does not name (bootcount=2, bootlimit=3, devctl_slot=B)"
+	check "upgrade_available=$value: left as it was" "$value" "$(env_get upgrade_available)"
+done
+
+# The values in that line come from the environment as it is.
 fresh_env
-env_set upgrade_available 2
+env_set upgrade_available 7
+env_unset bootcount
+env_unset devctl_slot
+touch "$STUB_ENV/.fail-bootlimit"
 run_confirm
-not_written "upgrade_available neither 0 nor 1"
+check_contains "upgrade_available=7, bootcount unset, bootlimit unreadable: says so" "$OUT" \
+	"(bootcount=unset, bootlimit=(unreadable), devctl_slot=unset)"
+check "upgrade_available=7: exit 1" 1 "$RC"
 
 # --- A trial that stays open ------------------------------------------------------
 
@@ -272,6 +307,11 @@ run_confirm
 not_written "degraded boot (data not a mount point)"
 check_contains "degraded boot: says the trial stays open" "$OUT" "left open"
 check "degraded boot: upgrade_available still 1" 1 "$(env_get upgrade_available)"
+# It knows only that the directory is not a mount point, and U-Boot returns
+# only if no later start confirms the slot.
+check "degraded boot: says what it found and what U-Boot does" \
+	"confirm-boot: $WORK/not-mounted is not a mount point: trial of slot B left open; U-Boot starts the other slot once bootcount passes bootlimit, unless a later start confirms this one" \
+	"$OUT"
 
 fresh_env
 DEVCTL_DATA_MOUNT="$WORK/does-not-exist"
@@ -282,6 +322,18 @@ fresh_env
 unset STUB_SLOT_RUNNING
 run_confirm
 not_written "running slot unknown"
+check_contains "running slot unknown: passes devctl-slot's own message on" "$OUT" \
+	"(devctl-slot running failed with exit status 1: devctl-slot: no devctl.slot= on the kernel command line)"
+
+# The reason is devctl-slot's, not a guess.
+fresh_env
+unset STUB_SLOT_RUNNING
+STUB_SLOT_ERROR="cannot read /proc/cmdline"
+export STUB_SLOT_ERROR
+run_confirm
+not_written "running slot unknown, /proc/cmdline unreadable"
+check_contains "running slot unknown, other reason: passes that reason on" "$OUT" "cannot read /proc/cmdline"
+check_lacks "running slot unknown, other reason: names no other cause" "$OUT" "devctl.slot="
 
 # --- Environment that cannot be read ------------------------------------------------
 
@@ -289,11 +341,15 @@ fresh_env
 touch "$STUB_ENV/.unreadable"
 run_confirm
 not_written "environment unreadable"
+check_contains "environment unreadable: gives fw_printenv's exit status" "$OUT" \
+	"fw_printenv -n upgrade_available failed with exit status 243"
 
 fresh_env
 touch "$STUB_ENV/.fail-devctl_slot"
 run_confirm
 not_written "devctl_slot cannot be read"
+check_contains "devctl_slot cannot be read: gives fw_printenv's exit status" "$OUT" \
+	"fw_printenv -n devctl_slot failed with exit status 1"
 
 # --- A write that fails is reported, never claimed --------------------------------
 
@@ -333,6 +389,53 @@ run_confirm
 check "write not visible afterwards: exit non-zero" 1 "$([ "$RC" -ne 0 ] && echo 1 || echo 0)"
 check_lacks "write not visible afterwards: does not say confirmed" "$OUT" "confirmed:"
 check_contains "write not visible afterwards: says NOT confirmed" "$OUT" "NOT confirmed"
+unset STUB_SETENV_NOAPPLY
+
+# fw_setenv exits 0, but upgrade_available cannot be read back: whether the
+# trial is closed is not known, so it says neither "confirmed" nor "NOT
+# confirmed".
+fresh_env
+touch "$STUB_ENV/.fail-after-write-upgrade_available"
+run_confirm
+check "read-back fails after the write: exit 1" 1 "$RC"
+check "read-back fails after the write: fw_setenv called once" 1 "$(setenv_calls)"
+check "read-back fails after the write: says so" \
+	"confirm-boot: fw_setenv succeeded but upgrade_available cannot be read back: the confirmation of slot B is uncertain" \
+	"$OUT"
+
+# The same when fw_setenv failed as well.
+fresh_env
+touch "$STUB_ENV/.fail-after-write-upgrade_available"
+STUB_SETENV_RC=1
+export STUB_SETENV_RC
+run_confirm
+check "write and read-back fail: exit 1" 1 "$RC"
+check "write and read-back fail: says so (after fw_setenv's own message)" \
+	"confirm-boot: fw_setenv failed (exit 1) and upgrade_available cannot be read back: the confirmation of slot B is uncertain" \
+	"$(printf '%s\n' "$OUT" | grep '^confirm-boot:')"
+unset STUB_SETENV_RC
+
+# fw_setenv exits 0 and upgrade_available reads back as 1: still on trial.
+fresh_env
+STUB_SETENV_NOAPPLY=1
+export STUB_SETENV_NOAPPLY
+run_confirm
+unset STUB_SETENV_NOAPPLY
+check "write not visible, reads back 1: says so" \
+	"confirm-boot: fw_setenv succeeded but upgrade_available reads back as '1': slot B NOT confirmed, still on trial" \
+	"$OUT"
+
+# fw_setenv exits 0 and upgrade_available reads back as something else than 0
+# or 1: the script does not know what U-Boot will make of it.
+fresh_env
+STUB_SETENV_INPUT='upgrade_available=5'
+export STUB_SETENV_INPUT
+run_confirm
+unset STUB_SETENV_INPUT
+check "write stores another value: exit 1" 1 "$RC"
+check "write stores another value: says what reads back" \
+	"confirm-boot: fw_setenv succeeded but upgrade_available reads back as '5' instead of 0: the confirmation of slot B is uncertain" \
+	"$OUT"
 
 # --- The unit -------------------------------------------------------------------
 

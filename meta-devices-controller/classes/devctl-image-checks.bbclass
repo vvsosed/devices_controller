@@ -830,7 +830,7 @@ devctl_check_update_command() {
 		bbplain "devctl-image-checks: multi-user.target.wants/devctl-confirm-boot.service: no link"
 		devctl_check_failed "devctl-confirm-boot.service is not enabled in multi-user.target.wants"
 	fi
-	for tool in fw_printenv fw_setenv mountpoint stat readlink ln tr awk mkdir rmdir rm; do
+	for tool in fw_printenv fw_setenv mountpoint stat readlink ln tr awk mkdir rmdir rm flock; do
 		devctl_check_tool $tool
 	done
 }

@@ -8,32 +8,37 @@
 # that name points to. This script is the only guard on that name: it makes
 # the link, to the partition of the slot that is not running, only after it
 # has checked that
-#   - no other devctl-update is running (lock: a symbolic link
-#     /run/devctl-update.lock whose target is this process's ID);
+#   - no other devctl-update is running: the run holds a lock, flock(2) on
+#     /run/devctl-update.lock, from its start until its last process ends
+#     (swupdate inherits it);
 #   - the running slot is known (devctl-slot running);
 #   - the U-Boot environment can be read and has a bootcmd, and no update is
-#     on trial (upgrade_available is 0 or not set; U-Boot reads it the same
-#     way);
+#     on trial: upgrade_available is 0 or not set (U-Boot then neither counts
+#     starts nor returns to the other slot); any other value is refused;
 #   - the other slot's partition is on the boot disk (devctl-slot partition);
 # and, through the link once it exists, that the partition is a block device,
 # is not the device of the running root file system (devctl-slot rootdev,
 # compared by device numbers) and is not mounted anywhere. The link lives in a
-# directory this script creates, owned by root, mode 0700.
+# directory this script creates, owned by root, mode 0700. Last, it checks
+# that no process named swupdate is running, whoever started it.
 #
 # It then runs swupdate with the selection of that slot and no state or
 # transaction markers (they are U-Boot variables this firmware does not use),
 # removes the link and exits with swupdate's status. "Installed to slot X." is
 # printed only when swupdate succeeded and the environment reads back
-# devctl_slot=X, upgrade_available=1.
+# devctl_slot=X, upgrade_available=1. A message states only what the script
+# has seen; when a helper fails, the message gives its exit status and, for
+# devctl-slot, its own message.
 #
 # Exit status: 0 installed; 2 refused, nothing written; otherwise swupdate's
 # non-zero status, 1 when swupdate succeeded but the environment does not name
 # the new slot, or 128+N when signal N stopped the script. Every message says
 # what state the slot and the environment are left in.
 #
-# Test seams: DEVCTL_SLOT_BIN, DEVCTL_RUN_DIR, DEVCTL_PUBKEY, DEVCTL_MOUNTINFO;
-# DEVCTL_TEST_ACCEPT_CHARDEV=1 lets a character device stand where a block
-# device is required (host tests use /dev/null and friends as partitions).
+# Test seams: DEVCTL_SLOT_BIN, DEVCTL_RUN_DIR, DEVCTL_PUBKEY, DEVCTL_MOUNTINFO,
+# DEVCTL_PROC (/proc); DEVCTL_TEST_ACCEPT_CHARDEV=1 lets a character device
+# stand where a block device is required (host tests use /dev/null and
+# friends as partitions).
 set -u
 
 PROG=devctl-update
@@ -41,6 +46,7 @@ SLOT_BIN=${DEVCTL_SLOT_BIN:-/usr/libexec/devctl/devctl-slot}
 RUN_DIR=${DEVCTL_RUN_DIR:-/run/devctl-update}
 PUBKEY=${DEVCTL_PUBKEY:-/usr/share/devctl/swupdate-public.pem}
 MOUNTINFO=${DEVCTL_MOUNTINFO:-/proc/self/mountinfo}
+PROC=${DEVCTL_PROC:-/proc}
 LINK=$RUN_DIR/target
 LOCK=$RUN_DIR.lock
 
@@ -57,11 +63,10 @@ say() {
 	{ printf '%s: %s\n' "$PROG" "$*" >&3; } 3>&2 2>/dev/null || true
 }
 
-# cleanup: removes what this run made, in this order: the link, the run
-# directory, then the lock. Runs once; signals are ignored from its first
-# line on, so it cannot be interrupted or re-entered. It touches the run
-# directory only when this run made it, and the lock only when the lock
-# names this process.
+# cleanup: removes what this run made: the link, then the run directory. Runs
+# once; signals are ignored from its first line on, so it cannot be
+# interrupted or re-entered. It touches the run directory only when this run
+# made it. The lock is released after it, when this process ends.
 cleanup() {
 	trap '' HUP INT TERM QUIT PIPE ALRM
 	[ "$CLEANED" = 1 ] && return 0
@@ -70,9 +75,6 @@ cleanup() {
 		rm -f "$LINK"
 		rmdir "$RUN_DIR" 2>/dev/null || say "could not remove $RUN_DIR"
 	fi
-	if [ "$(readlink "$LOCK" 2>/dev/null)" = "$$" ]; then
-		rm -f "$LOCK"
-	fi
 }
 
 # refuse <reason>: nothing was written; exit 2.
@@ -80,6 +82,19 @@ refuse() {
 	say "$1"
 	cleanup
 	exit 2
+}
+
+# one_line <text>: the text's non-empty lines joined by "; ".
+one_line() {
+	printf '%s\n' "$1" | awk 'NF { printf "%s%s", sep, $0; sep = "; " }'
+}
+
+# slot_failed <what> <devctl-slot arguments> <exit status> <its output>:
+# refuses with what could not be found, devctl-slot's exit status and its own
+# message.
+slot_failed() {
+	msg=$(one_line "$4")
+	refuse "$1 (devctl-slot $2 failed with exit status $3${msg:+: $msg})"
 }
 
 # slot_of <devctl_slot value>: the slot U-Boot boots for it: B for "B", A for
@@ -129,14 +144,37 @@ majmin() {
 	echo "$((0x$1)):$((0x$2))"
 }
 
-# is_devctl_update <pid>: the process is running and its command line names
-# devctl-update.
-is_devctl_update() {
-	cmd=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null) || return 1
-	case $cmd in
-	*devctl-update*) return 0 ;;
-	esac
-	return 1
+# swupdate_running: sets SWU_PIDS to the process IDs of the running processes
+# named swupdate, this one excepted. The name is /proc/<pid>/comm, which the
+# kernel takes from the name of the file a process runs: "swupdate" for
+# /usr/bin/swupdate run by that name (by hand, by its service or by this
+# script), never for a program that only has "swupdate" in its arguments. (A
+# copy or link of SWUpdate under another name is not recognised.) Status 1,
+# with the reason in SCAN_WHY, when it cannot tell: the
+# list does not show this process, or the name of a listed process cannot be
+# read. Builtins only: the loop starts no process of this run that could be
+# taken for another.
+swupdate_running() {
+	SWU_PIDS=
+	SCAN_WHY=
+	if ! { read -r name < "$PROC/$$/comm"; } 2>/dev/null; then
+		SCAN_WHY="$PROC does not list this process"
+		return 1
+	fi
+	for dir in "$PROC"/[0-9]*; do
+		pid=${dir##*/}
+		[ "$pid" = "$$" ] && continue
+		if ! { read -r name < "$dir/comm"; } 2>/dev/null; then
+			# Ended since the list was read: not running.
+			[ -d "$dir" ] || continue
+			SCAN_WHY="$dir/comm cannot be read"
+			return 1
+		fi
+		if [ "$name" = swupdate ]; then
+			SWU_PIDS="${SWU_PIDS:+$SWU_PIDS }$pid"
+		fi
+	done
+	return 0
 }
 
 trap 'on_signal HUP 129' HUP
@@ -161,58 +199,61 @@ esac
 
 # --- One run at a time --------------------------------------------------------------
 
-# ln -s is atomic: exactly one run creates the lock. -T: never inside a
-# directory of that name.
-if ! ln -s -T "$$" "$LOCK" 2>/dev/null; then
-	holder=$(readlink "$LOCK" 2>/dev/null) || holder=
-	case $holder in
-	'')
-		if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
-			refuse "$LOCK exists and is not a devctl-update lock: remove it and try again"
-		fi
-		refuse "another devctl-update has just finished: try again"
-		;;
-	*[!0-9]*)
-		refuse "$LOCK exists and is not a devctl-update lock: remove it and try again"
-		;;
-	esac
-	if is_devctl_update "$holder"; then
-		refuse "another devctl-update is running (process $holder): try again when it has finished"
+# The lock is flock(2) on the file $LOCK, taken through descriptor 9. The
+# descriptor stays open for the whole run and every command started from here
+# inherits it, swupdate included; the kernel releases the lock when the last
+# process holding it ends. So a run holds the lock under any name, and a run
+# stopped by SIGKILL keeps it for as long as the swupdate it started goes on
+# writing: there is no stale lock to remove by hand. The file itself is never
+# removed: a run that has it open would hold a lock on a file no longer named
+# $LOCK while a new run locks a new one.
+if [ -L "$LOCK" ] || { [ -e "$LOCK" ] && ! [ -f "$LOCK" ]; }; then
+	refuse "$LOCK is not a regular file: remove it and try again"
+fi
+umask_was=$(umask)
+umask 077
+if ! { command exec 9>> "$LOCK"; } 2>/dev/null; then
+	umask "$umask_was"
+	refuse "cannot open the lock file $LOCK"
+fi
+umask "$umask_was"
+if ! lock_err=$(flock -n 9 2>&1); then
+	if [ -n "$lock_err" ]; then
+		refuse "cannot take the lock $LOCK (flock: $(one_line "$lock_err"))"
 	fi
-	refuse "$LOCK is left from an interrupted devctl-update (process $holder is not a running devctl-update): remove $LOCK and try again"
+	refuse "another process holds the lock $LOCK (a devctl-update holds it until it ends, and so does a swupdate it started): try again when it has finished"
 fi
 
 # --- What is running, and what the environment says ---------------------------------
 
-if ! RUNNING=$("$SLOT_BIN" running 2>/dev/null); then
-	refuse "the running slot is unknown (devctl-slot running failed: no devctl.slot= on the kernel command line)"
-fi
+RUNNING=$("$SLOT_BIN" running 2>&1) || slot_failed "the running slot is unknown" running "$?" "$RUNNING"
 case $RUNNING in
 A) OTHER=B ;;
 B) OTHER=A ;;
-*) refuse "the running slot is unknown (devctl-slot running printed '$RUNNING')" ;;
+*) refuse "the running slot is unknown (devctl-slot running printed '$(one_line "$RUNNING")')" ;;
 esac
 other_lower=$(echo "$OTHER" | tr AB ab)
 
-if ! bootcmd=$(fw_printenv -n bootcmd 2>/dev/null); then
-	refuse "the U-Boot environment cannot be read (fw_printenv -n bootcmd failed): there is no saved environment and no default to start from"
-fi
+# The status of a failed fw_printenv is given, not a cause: the script does
+# not know it. (With no saved environment the tool falls back to the image's
+# default file, /etc/u-boot-initial-env; it fails when that cannot be read
+# either, or when its configuration cannot.)
+bootcmd=$(fw_printenv -n bootcmd 2>/dev/null) ||
+	refuse "the U-Boot environment cannot be read (fw_printenv -n bootcmd failed with exit status $?)"
 if [ -z "$bootcmd" ]; then
-	refuse "the U-Boot environment has no bootcmd: writing to it would leave a board that does not boot"
+	refuse "the U-Boot environment has no bootcmd: not writing to it"
 fi
-if ! trial=$(fw_printenv -n upgrade_available 2>/dev/null); then
-	refuse "the U-Boot environment cannot be read (fw_printenv -n upgrade_available failed)"
-fi
+trial=$(fw_printenv -n upgrade_available 2>/dev/null) ||
+	refuse "the U-Boot environment cannot be read (fw_printenv -n upgrade_available failed with exit status $?)"
 case $trial in
 '' | 0) ;;
 1)
-	if ! envslot=$(fw_printenv -n devctl_slot 2>/dev/null); then
-		refuse "an update is on trial (upgrade_available=1) and devctl_slot cannot be read: not installing during a trial"
-	fi
+	envslot=$(fw_printenv -n devctl_slot 2>/dev/null) ||
+		refuse "upgrade_available=1 (a trial) and devctl_slot cannot be read (fw_printenv -n devctl_slot failed with exit status $?): not installing during a trial"
 	if [ "$(slot_of "$envslot")" = "$RUNNING" ]; then
 		refuse "slot $RUNNING is running on trial and not confirmed yet (upgrade_available=1): slot $OTHER is the slot to return to and is not overwritten; try again once devctl-confirm-boot has confirmed the trial"
 	fi
-	refuse "slot $OTHER is installed and on trial from the next boot (upgrade_available=1, devctl_slot=$envslot): reboot to try it before installing again"
+	refuse "the U-Boot environment names slot $OTHER on trial from the next boot (upgrade_available=1, devctl_slot=$envslot): reboot to try it before installing again"
 	;;
 *)
 	refuse "upgrade_available is '$trial', neither 0 nor 1: not installing until it is 0"
@@ -221,26 +262,30 @@ esac
 
 # --- The other slot's partition -----------------------------------------------------
 
-if ! part=$("$SLOT_BIN" partition "rootfs_$other_lower" 2>/dev/null) || [ -z "$part" ]; then
-	refuse "no partition rootfs_$other_lower (slot $OTHER) on the boot disk"
-fi
+part=$("$SLOT_BIN" partition "rootfs_$other_lower" 2>&1) ||
+	slot_failed "the partition rootfs_$other_lower of slot $OTHER cannot be found" "partition rootfs_$other_lower" "$?" "$part"
+[ -n "$part" ] ||
+	refuse "the partition rootfs_$other_lower of slot $OTHER cannot be found (devctl-slot partition rootfs_$other_lower printed nothing)"
 part_real=$(readlink -f "$part" 2>/dev/null) || part_real=
-[ -n "$part_real" ] || refuse "rootfs_$other_lower: $part cannot be resolved"
-if ! rootdev=$("$SLOT_BIN" rootdev 2>/dev/null) || [ -z "$rootdev" ]; then
-	refuse "the device of the running root file system cannot be found (devctl-slot rootdev failed)"
-fi
+[ -n "$part_real" ] || refuse "rootfs_$other_lower: $(one_line "$part") cannot be resolved"
+rootdev=$("$SLOT_BIN" rootdev 2>&1) ||
+	slot_failed "the device of the running root file system cannot be found" rootdev "$?" "$rootdev"
+[ -n "$rootdev" ] ||
+	refuse "the device of the running root file system cannot be found (devctl-slot rootdev printed nothing)"
 
 # --- The run directory and the link ---------------------------------------------------
 
 # Under the lock, a run directory can only be left by a run that was stopped
-# before its clean-up (SIGKILL). It may hold that run's link and nothing else.
+# before its clean-up (SIGKILL) and whose swupdate, if it started one, has
+# ended (it held the lock until then). It may hold that run's link and
+# nothing else.
 if [ -L "$RUN_DIR" ] || { [ -e "$RUN_DIR" ] && ! [ -d "$RUN_DIR" ]; }; then
 	refuse "$RUN_DIR exists and is not a directory: remove it and try again"
 fi
 if [ -d "$RUN_DIR" ]; then
 	rm -f "$LINK"
 	rmdir "$RUN_DIR" 2>/dev/null ||
-		refuse "$RUN_DIR is left from an interrupted run and holds other files: remove it and try again"
+		refuse "$RUN_DIR exists and could not be removed (rmdir failed): see what it holds, remove it and try again"
 fi
 MADE_DIR=1
 if ! mkdir -m 0700 "$RUN_DIR" 2>/dev/null; then
@@ -271,6 +316,15 @@ if [ -n "$mounted_on" ]; then
 fi
 
 # --- Install ------------------------------------------------------------------------
+
+# Last, no swupdate may be running, whoever started it: the lock keeps out
+# other runs of this script, not a swupdate started by hand or by its
+# service. When the process list cannot tell, swupdate is not started.
+swupdate_running ||
+	refuse "cannot tell whether swupdate is already running ($SCAN_WHY): not starting it"
+if [ -n "$SWU_PIDS" ]; then
+	refuse "swupdate is already running (process $SWU_PIDS): not starting a second one; try again when it has finished"
+fi
 
 STAGE=swupdate
 swupdate -v -M -m -k "$PUBKEY" -e "stable,slot-$other_lower" -i "$FILE"
