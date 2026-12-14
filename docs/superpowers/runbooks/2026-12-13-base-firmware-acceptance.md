@@ -1073,8 +1073,9 @@ last.
    creates `data` again (2.12 shows this). The board is unclaimed again.
 3. **U-Boot.** Stage 3 needs no change to it. If the sha256 of
    `u-boot-sunxi-with-spl.bin` in the deploy directory of your build is the
-   one you noted under "File" for Gate 2 (the build the author checked
-   against starts `cfeb71fe`; the full value is in the deploy directory:
+   one you noted under "File" for Gate 2 (since the partitions were moved
+   to 1 MiB boundaries, commit `b67edde`, it starts `60548152`; the full
+   value is in the deploy directory:
    `sha256sum build/tmp/deploy/images/orange-pi-zero-plus/u-boot-sunxi-with-spl.bin`),
    U-Boot in the SPI flash is current: do not write it again. If it differs,
    write it as in 1.1 and run 2.1 before installing the image.
@@ -1698,14 +1699,15 @@ error after it, a second save (the return) and the other slot starting. With
    `fix: confirm-boot restarts the board when a trial boots degraded`
    (the first one with this stage's scripts as described here), with the
    Wi-Fi credentials file of stage 3 in place: `make build`. The author's
-   build (made without a credentials file, which changes the image but not
-   U-Boot) made these; yours may differ in name and checksum, except U-Boot:
+   build of commit `b67edde` (made without a credentials file, which changes
+   the image but not U-Boot) made these; yours may differ in name and
+   checksum, except U-Boot:
 
    | File in `build/tmp/deploy/images/orange-pi-zero-plus/` | Size (bytes) | sha256 |
    |---|---|---|
-   | `u-boot-sunxi-with-spl.bin` | 853893 | `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` |
-   | `devices-controller-image-orange-pi-zero-plus.squashfs` | 46297088 | `6d6fd09c2bac3a1f2f94cd177a4f45cb059855bc244715074e0d3f3392c9c4c0` |
-   | `devices-controller-update-orange-pi-zero-plus.swu` | 46300672 | `e54446d125adf1ec967e457036a40c1cd22e43e0353e39aa6323ac1bc25162dd` |
+   | `u-boot-sunxi-with-spl.bin` | 853893 | `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` |
+   | `devices-controller-image-orange-pi-zero-plus.squashfs` | 46297088 | `b73a01661238524f72029f550f97d2bcae42c3be9348b02fc376275bf4e2b67d` |
+   | `devices-controller-update-orange-pi-zero-plus.swu` | 46300672 | `0e807c297681cf23c84c264cb0aa07825c20d72caa84e6ec7b7435c484f823ef` |
 
 2. **U-Boot.** Stage 4 needs no change to it: the sha256 of
    `u-boot-sunxi-with-spl.bin` is the one above, the same as for stage 3. If
