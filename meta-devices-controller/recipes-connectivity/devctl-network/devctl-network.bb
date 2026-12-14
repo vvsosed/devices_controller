@@ -1,0 +1,113 @@
+SUMMARY = "Devices Controller network configuration: systemd-networkd + wpa_supplicant"
+DESCRIPTION = "Ships the eth0 and wlan0 .network units, the wpa_supplicant@wlan0 \
+configuration, timesyncd NTP servers and a wait-online '--any --timeout' drop-in \
+(so the clock syncs and boot does not stall), and enables networkd, resolved and \
+wpa_supplicant. Only wlan0 is configured; wlan1 (the driver's second interface) \
+is left alone. BusyBox stays the userland; iproute2 handles ip/route."
+LICENSE = "MIT"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
+
+S = "${UNPACKDIR}"
+
+inherit allarch
+
+SRC_URI = " \
+    file://10-ethernet.network \
+    file://25-wireless.network \
+    file://wpa_supplicant-wlan0.conf.in \
+    file://devctl-resolv.conf \
+    file://timesyncd-ntp.conf \
+    file://wait-online-any.conf \
+"
+
+RDEPENDS:${PN} = "systemd wpa-supplicant iproute2"
+
+# Build-time Wi-Fi credentials, kept out of git. Values come from a gitignored
+# wifi-credentials.env in this recipe's files/ dir (see the .example). The
+# vendored kas-container only forwards a fixed env allowlist into the build, so
+# a file (visible via the repo bind-mount) is used instead of env vars. Pull it
+# into SRC_URI only when present so bitbake tracks its checksum (a credential
+# change re-unpacks and re-renders); it is read at task time, never packaged.
+# Absent => a non-functional "CHANGE_ME" placeholder ships; configure at runtime
+# via `wpa_cli -i wlan0`. Present but invalid => the build stops (devctl.wificreds).
+# Every place the file could be is recorded as a parse dependency, present or
+# not, so creating, editing or deleting it makes bitbake re-parse the recipe.
+python () {
+    import os
+    for path in d.getVar('FILESPATH').split(':'):
+        bb.parse.mark_dependency(d, os.path.join(path, 'wifi-credentials.env'))
+    if bb.utils.which(d.getVar('FILESPATH'), 'wifi-credentials.env'):
+        d.appendVar('SRC_URI', ' file://wifi-credentials.env')
+}
+
+do_install() {
+    install -d ${D}${sysconfdir}/systemd/network
+    install -m 0644 ${UNPACKDIR}/10-ethernet.network ${D}${sysconfdir}/systemd/network/
+    install -m 0644 ${UNPACKDIR}/25-wireless.network ${D}${sysconfdir}/systemd/network/
+
+    # wpa_supplicant-wlan0.conf is rendered from the template by
+    # do_install_wpa (postfunc) so the credentials never touch the shell task
+    # script; just create the directory here.
+    install -d ${D}${sysconfdir}/wpa_supplicant
+
+    install -d ${D}${nonarch_libdir}/tmpfiles.d
+    install -m 0644 ${UNPACKDIR}/devctl-resolv.conf ${D}${nonarch_libdir}/tmpfiles.d/devctl-resolv.conf
+
+    # NTP servers for systemd-timesyncd (vendor drop-in; read-only-rootfs safe).
+    install -d ${D}${nonarch_libdir}/systemd/timesyncd.conf.d
+    install -m 0644 ${UNPACKDIR}/timesyncd-ntp.conf ${D}${nonarch_libdir}/systemd/timesyncd.conf.d/10-devctl-ntp.conf
+
+    # wait-online: succeed on any one link + bounded timeout (no ~120s stall).
+    install -d ${D}${nonarch_libdir}/systemd/system/systemd-networkd-wait-online.service.d
+    install -m 0644 ${UNPACKDIR}/wait-online-any.conf ${D}${nonarch_libdir}/systemd/system/systemd-networkd-wait-online.service.d/10-devctl-wait-online.conf
+}
+
+# Render wpa_supplicant-wlan0.conf from the template, substituting the values
+# read at task time from wifi-credentials.env in UNPACKDIR (unpacked from
+# SRC_URI only when present). The credentials stay out of the datastore and the
+# shell task script. Parsing and validation live in lib/devctl/wificreds.py.
+python do_install_wpa() {
+    import os
+    unpack = d.getVar('UNPACKDIR')
+    credf = os.path.join(unpack, 'wifi-credentials.env')
+    with open(os.path.join(unpack, 'wpa_supplicant-wlan0.conf.in')) as fh:
+        template = fh.read()
+
+    if os.path.exists(credf):
+        with open(credf, encoding='utf-8') as fh:
+            creds = devctl.wificreds.parse(fh.read())
+    else:
+        creds = {}
+    if 'WIFI_SSID' not in creds and 'WIFI_PSK' not in creds:
+        bb.warn("devctl-network: no build-time Wi-Fi credentials "
+                "(files/wifi-credentials.env absent or without WIFI_SSID and WIFI_PSK); "
+                "shipping a placeholder wpa_supplicant-wlan0.conf. wlan0 will not "
+                "associate until configured at runtime via `wpa_cli -i wlan0`.")
+        creds = {'WIFI_SSID': 'CHANGE_ME', 'WIFI_PSK': 'CHANGE_ME',
+                 'WIFI_COUNTRY': creds.get('WIFI_COUNTRY', '')}
+    try:
+        content = devctl.wificreds.render(template, creds)
+    except ValueError as e:
+        bb.fatal("devctl-network: invalid Wi-Fi credentials in files/wifi-credentials.env: %s" % e)
+
+    outdir = d.expand('${D}${sysconfdir}/wpa_supplicant')
+    bb.utils.mkdirhier(outdir)
+    outfile = os.path.join(outdir, 'wpa_supplicant-wlan0.conf')
+    with open(outfile, 'w') as fh:
+        fh.write(content)
+    os.chmod(outfile, 0o600)
+}
+do_install[postfuncs] += "do_install_wpa"
+
+CONFFILES:${PN} += "${sysconfdir}/wpa_supplicant/wpa_supplicant-wlan0.conf"
+FILES:${PN} += "${sysconfdir}/systemd/network ${sysconfdir}/wpa_supplicant ${nonarch_libdir}/tmpfiles.d ${nonarch_libdir}/systemd/timesyncd.conf.d ${nonarch_libdir}/systemd/system/systemd-networkd-wait-online.service.d"
+
+# Enable the network stack. Done in pkg_postinst so it works offline at rootfs
+# time (systemd-systemctl-native handles --root, templated units and aliases).
+pkg_postinst:${PN}() {
+    OPTS=""
+    if [ -n "$D" ]; then
+        OPTS="--root=$D"
+    fi
+    systemctl $OPTS enable systemd-networkd.service systemd-resolved.service wpa_supplicant@wlan0.service || true
+}

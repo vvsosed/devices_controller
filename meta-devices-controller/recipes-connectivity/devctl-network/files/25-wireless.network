@@ -1,0 +1,18 @@
+[Match]
+Name=wlan0
+
+[Link]
+# Count wifi toward the "online" state too, so the clock syncs on wifi-only
+# deployments. wait-online uses '--any', so requiring this link does not stall
+# a wired-only boot.
+RequiredForOnline=routable
+
+[Network]
+DHCP=yes
+
+# Higher metric than eth0 => used only when wired is down.
+[DHCPv4]
+RouteMetric=20
+
+[DHCPv6]
+RouteMetric=20

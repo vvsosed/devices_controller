@@ -1,0 +1,24 @@
+# wpa_supplicant config consumed by wpa_supplicant@wlan0.service.
+#
+# TEMPLATE: the country, ssid and psk values below are filled in at
+# BUILD TIME by the devctl-network recipe from a gitignored wifi-credentials.env
+# (see wifi-credentials.env.example). Credentials are NOT stored in git. If none
+# are supplied at build time, a placeholder ships and wlan0 will not associate
+# until configured. (Keep the substitution tokens only on the country, ssid
+# and psk lines: the recipe replaces them everywhere, so they must not appear
+# in comments.)
+#
+# Runtime override still works (this file is a CONFFILE on the writable /etc
+# overlay): `wpa_cli -i wlan0` with update_config=1 writes changes back.
+ctrl_interface=/run/wpa_supplicant
+ctrl_interface_group=0
+update_config=1
+# Regulatory domain (channels, TX power); filled in at build time. 00 is the
+# world domain.
+country=@WIFI_COUNTRY@
+
+network={
+    ssid="@WIFI_SSID@"
+    psk="@WIFI_PSK@"
+    key_mgmt=WPA-PSK
+}

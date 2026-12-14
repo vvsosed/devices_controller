@@ -1,0 +1,22 @@
+[Match]
+# systemd renames the on-SoC NIC eth0 -> end0; match both naming schemes.
+Name=eth* en*
+
+[Link]
+# Count this link toward the global "online" state once it is routable, so
+# systemd-timesyncd (which only polls when the network is online) syncs the
+# clock over the wire. The cableless-boot stall is handled instead by the
+# wait-online '--any --timeout' drop-in (see wait-online-any.conf); using
+# RequiredForOnline=no here would hide the link from the online state and
+# leave timesyncd waiting forever (clock stuck in the past).
+RequiredForOnline=routable
+
+[Network]
+DHCP=yes
+
+# Prefer wired over wireless (lower metric wins).
+[DHCPv4]
+RouteMetric=10
+
+[DHCPv6]
+RouteMetric=10
