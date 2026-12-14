@@ -728,7 +728,7 @@ MAC address note for the runbook (Task 10): the driver uses the address in the c
 
 **Interfaces:**
 - Produces: `devctl.wificreds.parse(text: str) -> dict[str, str]` — keys among `WIFI_SSID`, `WIFI_PSK`, `WIFI_COUNTRY`; ignores blank lines, `#` comment lines and unknown keys; splits on the first `=`; strips one pair of matching quotes.
-- Produces: `devctl.wificreds.render(template: str, creds: dict[str, str]) -> str` — replaces `@WIFI_SSID@`, `@WIFI_PSK@`, `@WIFI_COUNTRY@`; a missing `WIFI_COUNTRY` becomes `00`; raises `ValueError` with a message naming the field when: the SSID is empty, longer than 32 bytes, or contains `"` or a newline; the PSK is shorter than 8 or longer than 63 characters, or contains `"` or a newline; the country is neither `00` nor two upper-case letters.
+- Produces: `devctl.wificreds.render(template: str, creds: dict[str, str]) -> str` — replaces `@WIFI_SSID@`, `@WIFI_PSK@`, `@WIFI_COUNTRY@`; a missing `WIFI_COUNTRY` becomes `00`; raises `ValueError` with a message naming the field when: the SSID is empty, longer than 32 bytes, or contains `"` or a newline; the PSK is shorter than 8 or longer than 63 bytes of UTF-8 (the limit `wpa_supplicant` applies), or contains `"`, a newline or another control character; the country is neither `00` nor two upper-case letters.
 - Produces: package `devctl-network`.
 
 - [ ] **Step 1: Write the failing tests**
