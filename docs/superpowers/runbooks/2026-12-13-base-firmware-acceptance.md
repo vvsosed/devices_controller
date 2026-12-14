@@ -1585,8 +1585,8 @@ error after it, a second save (the return) and the other slot starting. With
    | File in `build/tmp/deploy/images/orange-pi-zero-plus/` | Size (bytes) | sha256 |
    |---|---|---|
    | `u-boot-sunxi-with-spl.bin` | 853893 | `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` |
-   | `devices-controller-image-orange-pi-zero-plus.squashfs` | 46297088 | `292d7c7931e2c7ec03d4c78f1f0b162867c35fdb8167d134c6843d5c3abf0cf7` |
-   | `devices-controller-update-orange-pi-zero-plus.swu` | 46300672 | `a4bffdf72deb41e24f6fe0d9cc6191fc77d30d6ca4851ac5375d75287eb7f467` |
+   | `devices-controller-image-orange-pi-zero-plus.squashfs` | 46297088 | `6d6fd09c2bac3a1f2f94cd177a4f45cb059855bc244715074e0d3f3392c9c4c0` |
+   | `devices-controller-update-orange-pi-zero-plus.swu` | 46300672 | `e54446d125adf1ec967e457036a40c1cd22e43e0353e39aa6323ac1bc25162dd` |
 
 2. **U-Boot.** Stage 4 needs no change to it: the sha256 of
    `u-boot-sunxi-with-spl.bin` is the one above, the same as for stage 3. If
