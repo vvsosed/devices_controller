@@ -59,6 +59,7 @@ devctl_image_checks() {
 	devctl_check_zram
 	devctl_check_watchdog
 	devctl_check_update
+	devctl_check_update_command
 	devctl_check_no_private_key
 	if [ "$devctl_failures" -gt 0 ]; then
 		bbfatal "devctl-image-checks: $devctl_failures problem(s) in the root file system, listed above"
@@ -792,6 +793,46 @@ devctl_check_update() {
 	if echo "$presets" | tr ';' '\n' | grep -qE ':[[:space:]]*enable[[:space:]]'; then
 		devctl_check_failed "a preset enables an SWUpdate unit ($presets): systemd would enable it on the first boot"
 	fi
+}
+
+# The update command and the boot confirmation (recipes-support/devctl-update):
+# devctl-update, confirm-boot and the slot lookup they call are executable
+# files; devctl-confirm-boot.service runs confirm-boot as a oneshot after
+# multi-user.target and is enabled in multi-user.target.wants (without it a
+# trial is never confirmed and U-Boot returns to the old slot after three
+# starts); the programs the two scripts run are in the image.
+devctl_check_update_command() {
+	for f in ${sbindir}/devctl-update ${libexecdir}/devctl/confirm-boot ${libexecdir}/devctl/devctl-slot; do
+		p=$(devctl_image_path $f)
+		if [ -f "$p" ] && [ -x "$p" ]; then
+			bbplain "devctl-image-checks: $f: executable file"
+		else
+			bbplain "devctl-image-checks: $f: missing or not executable"
+			devctl_check_failed "$f is missing or not executable"
+		fi
+	done
+	unit=$(devctl_image_path ${systemd_system_unitdir}/devctl-confirm-boot.service)
+	if [ -f "$unit" ]; then
+		for line in "ExecStart=${libexecdir}/devctl/confirm-boot" "Type=oneshot" "After=multi-user.target" "WantedBy=multi-user.target"; do
+			if grep -qx "$line" "$unit"; then
+				bbplain "devctl-image-checks: devctl-confirm-boot.service: $line"
+			else
+				bbplain "devctl-image-checks: devctl-confirm-boot.service: no line $line"
+				devctl_check_failed "devctl-confirm-boot.service has no line $line"
+			fi
+		done
+	fi
+	devctl_check_enabled devctl-confirm-boot.service
+	wants=$(devctl_image_path_nofollow ${sysconfdir}/systemd/system/multi-user.target.wants/devctl-confirm-boot.service)
+	if [ -L "$wants" ]; then
+		bbplain "devctl-image-checks: multi-user.target.wants/devctl-confirm-boot.service -> $(readlink "$wants")"
+	else
+		bbplain "devctl-image-checks: multi-user.target.wants/devctl-confirm-boot.service: no link"
+		devctl_check_failed "devctl-confirm-boot.service is not enabled in multi-user.target.wants"
+	fi
+	for tool in fw_printenv fw_setenv mountpoint stat readlink ln tr awk mkdir rmdir rm; do
+		devctl_check_tool $tool
+	done
 }
 
 # No private key in the image (spec 8.3): no text file holds a PEM private-key

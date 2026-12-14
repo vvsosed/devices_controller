@@ -1,0 +1,15 @@
+[Unit]
+Description=Confirm the trial boot of a newly installed slot
+# Runs once the system is up. A target normally orders itself after the units
+# it wants; systemd skips that for a unit already ordered after the target
+# (unit_add_default_target_dependency), so this ordering and WantedBy= below
+# make no cycle.
+After=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/devctl/confirm-boot
+
+[Install]
+WantedBy=multi-user.target

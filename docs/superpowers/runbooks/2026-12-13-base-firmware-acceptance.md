@@ -17,7 +17,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 | 1 | U-Boot boots from SPI flash and sees the SSD | 1 |
 | 2 | U-Boot provisions the SSD (part 1) and the board boots from it (part 2) | 2 |
 | 3 | Ethernet, Wi-Fi, SSH claim, the `.local` name, zram, the watchdog | 3 |
-| 4 | (added by a later task) | 4 |
+| 4 | Updates: install into the other slot, trial and confirmation, refusals, rollback, power loss | 4 |
 
 ---
 
@@ -1460,3 +1460,710 @@ to keep using the board, claim it again as in 3.9.
 | 3.16 (optional) Watchdog fires: restart after (seconds) | |
 | 3.17 Lost-key recovery: claims again with a new key | |
 | 3.18 Degraded boot: SSH refused, serial works, no failed unit | |
+
+---
+
+## Stage 4: updates
+
+Nothing in this stage has been run on the board. It checks the update path:
+`devctl-update` writes a signed update file into the slot that is not
+running and sets the U-Boot environment so that the next start tries that
+slot ("the trial"); `devctl-confirm-boot.service` ends the trial once the
+system is up; U-Boot returns to the old slot when the new one cannot be
+loaded, or when three starts in a row were not confirmed. Steps 4.1 to 4.7
+leave the board working; 4.8 to 4.12 break a slot, the environment or `data`
+on purpose and show the way back; 4.13 crashes the kernel and stops systemd.
+Do them in order: each step says which slot runs before and after it.
+
+**How the trial works** (for reading the outputs below). The U-Boot
+environment holds `devctl_slot` (the slot to start, `A` or `B`),
+`upgrade_available` (`1` while a trial runs) and `bootcount`. A successful
+`devctl-update` writes `devctl_slot=<new>`, `upgrade_available=1`,
+`bootcount=0` in one write. While `upgrade_available` is `1`, U-Boot adds one
+to `bootcount` and saves the environment at every start, before its
+countdown (a `Saving Environment to SPIFlash...` line ending in `OK`). When
+the system is up (after `multi-user.target`), on the new slot, with `/data`
+mounted, `devctl-confirm-boot.service` writes `upgrade_available=0`,
+`bootcount=0`. If that never happens, the fourth start prints
+`Warning: Bootlimit (3) exceeded. Using altbootcmd.` and goes back to the
+other slot. If the new slot cannot even be loaded, U-Boot goes back at once,
+in the same start. With `upgrade_available=0` U-Boot writes nothing at
+start.
+
+**Before you start**
+
+1. **Build.** A build made at or after the commit that added this stage
+   (`feat: update command and boot confirmation service`), with the Wi-Fi
+   credentials file of stage 3 in place: `make build`. The author's build
+   of this task's files made these (yours may differ in name and checksum,
+   except U-Boot):
+
+   | File in `build/tmp/deploy/images/orange-pi-zero-plus/` | Size (bytes) | sha256 |
+   |---|---|---|
+   | `u-boot-sunxi-with-spl.bin` | 853893 | `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` |
+   | `devices-controller-image-orange-pi-zero-plus.squashfs` | 46292992 | `f298e5fe9504d3fd23cfe71ecbea3cf8321310bf16f1b19af781c433e60ea36a` |
+   | `devices-controller-update-orange-pi-zero-plus.swu` | 46296576 | `621544fb2363443fbd0bf47e52d39637da0327746dc91ac8534d831eeb099055` |
+
+2. **U-Boot.** This task did not change it: the sha256 of
+   `u-boot-sunxi-with-spl.bin` is the one above, the same as for stage 3. If
+   yours is the same, the SPI flash already holds it: do not write it again.
+   If it differs, write it as in 1.1 and run 2.1 first.
+3. **Copy the files out of the build, before any special build below** (those
+   builds replace the files the deploy names point to). In the repository on
+   the PC:
+
+   ```sh
+   $ mkdir -p build/gate4
+   $ cp -L build/tmp/deploy/images/orange-pi-zero-plus/devices-controller-image-orange-pi-zero-plus.squashfs build/gate4/
+   $ cp -L build/tmp/deploy/images/orange-pi-zero-plus/devices-controller-update-orange-pi-zero-plus.swu build/gate4/update.swu
+   $ sha256sum build/gate4/*
+   ```
+
+   `build/` is ignored by git; everything for this stage goes into
+   `build/gate4`. Write down the sha256 of `update.swu`.
+
+   Update file sha256: ______________
+
+4. **Install the new image** the stage 2 way, as in "Before you start" of
+   stage 3 (provision the SSD with `build/gate4/devices-controller-image-orange-pi-zero-plus.squashfs`,
+   2.2 or 2.3). This erases `/data`: the board is unclaimed. Boot it, check
+   the name as in 3.1 and claim it as in 3.9, keeping the key file
+   `devctl-<id>-id_ed25519`. The board now runs slot A.
+5. **Three special update files.** All three are made on the PC and are
+   for this stage only.
+
+   **a. One byte changed.** A copy of `update.swu` with one byte of the
+   root file system image (20,000,000 bytes into the file, inside the image)
+   changed. The signature still matches the description; the image's
+   checksum no longer does.
+
+   ```sh
+   $ cd build/gate4
+   $ cp update.swu one-byte.swu
+   $ b=$(od -An -tu1 -j 20000000 -N1 one-byte.swu | tr -d ' ')
+   $ printf "$(printf '\\%03o' $(( (b + 1) % 256 )))" | dd of=one-byte.swu bs=1 seek=20000000 conv=notrunc status=none
+   $ cmp -l update.swu one-byte.swu
+   $ cd ../..
+   ```
+
+   **Must see.** `cmp -l` prints exactly one line: `20000001` and two octal
+   byte values that differ by one (or `377` and `0`).
+
+   **b. Signed with another key.** A second development key pair and a
+   build that signs with it. The private key stays in `build/gate4`; never
+   copy it anywhere else or into any document.
+
+   ```sh
+   $ DEVCTL_KEYS_DIR=build/gate4/other-keys ./scripts/gen-dev-keys.sh
+   $ echo 'DEVCTL_KEYS_DIR = "${TOPDIR}/gate4/other-keys"' > build/gate4/other-key.conf
+   $ DL_DIR=$PWD/downloads SSTATE_DIR=$PWD/sstate-cache ./scripts/kas-container shell kas/devices-controller.yml -c 'bitbake -R "$BUILDDIR/gate4/other-key.conf" devices-controller-update'
+   $ cp -L build/tmp/deploy/images/orange-pi-zero-plus/devices-controller-update-orange-pi-zero-plus.swu build/gate4/other-key.swu
+   ```
+
+   `gen-dev-keys.sh` ends with `keys: created build/gate4/other-keys/...`
+   and a warning about development keys. The build ends without an error.
+
+   **c. An image whose init is broken.** A build whose `/sbin/init` (the
+   pre-init) exits at once: the kernel then stops with a panic and restarts
+   the board 10 seconds later. The line `# devctl-preinit` is needed by the
+   image checks; there must be no `{` or `}` in the file.
+
+   ```sh
+   $ printf '#!/bin/sh\n# devctl-preinit\n# Gate 4 test image only: this init stops at once.\necho "GATE4: broken init, exiting"\nexit 1\n' > build/gate4/broken-preinit.sh.in
+   $ echo 'OVERLAYFS_ETC_INIT_TEMPLATE:pn-devices-controller-image = "${TOPDIR}/gate4/broken-preinit.sh.in"' > build/gate4/broken-init.conf
+   $ DL_DIR=$PWD/downloads SSTATE_DIR=$PWD/sstate-cache ./scripts/kas-container shell kas/devices-controller.yml -c 'bitbake -R "$BUILDDIR/gate4/broken-init.conf" devices-controller-update'
+   $ cp -L build/tmp/deploy/images/orange-pi-zero-plus/devices-controller-update-orange-pi-zero-plus.swu build/gate4/broken-init.swu
+   ```
+
+   Then `make build` once more, so that the names in the deploy directory
+   lead to a normal build again (its files may get new names and
+   checksums). For the steps below use only the copies in `build/gate4`.
+
+   ```sh
+   $ sha256sum build/gate4/*.swu
+   ```
+
+   Four different values: `update.swu` (as noted in 3), `one-byte.swu`,
+   `other-key.swu`, `broken-init.swu`.
+
+6. **Copy the update files to the board.** The board has no SFTP server
+   (Dropbear only), and OpenSSH's `scp` uses SFTP unless told otherwise:
+   use `scp -O` (the old SCP protocol). From the repository on the PC:
+
+   ```sh
+   $ scp -O -i devctl-<id>-id_ed25519 build/gate4/*.swu root@devices-controller-<id>.local:/data/
+   ```
+
+   If your `scp` does not know `-O` (OpenSSH older than 8.7), leave it out.
+   If `scp` fails anyway, copy each file with `ssh`:
+   `ssh -i devctl-<id>-id_ed25519 root@devices-controller-<id>.local 'cat > /data/update.swu' < build/gate4/update.swu`
+   (and the same for the other three names). On the board:
+
+   ```
+   # sha256sum /data/*.swu
+   # df -h /data
+   ```
+
+   **Must see.** The four values are the ones the PC printed. (Copying to
+   `/data` keeps the files across reboots; the four files take about
+   180 MB.)
+
+**Where to type.** Run `devctl-update` on the serial console, not over SSH:
+if the SSH session drops while SWUpdate writes, SWUpdate can be stopped and
+leave the other slot half-written (the environment is switched only at the
+very end, as after the power cut in 4.10). Log in as in "Logging in" of
+stage 2, part 2.
+Commands that start with `#` are typed on the board, `=>` at the U-Boot
+prompt, `$` on the PC. `devctl-update` prints SWUpdate's own log lines
+(`[INFO ]`, `[TRACE]`, `[ERROR]` ...) before its own last line.
+
+**Every `devctl-update` refusal** prints one line that starts with
+`devctl-update:`, writes nothing, and exits with status 2 (`echo $?` right
+after it prints `2`).
+
+### 4.1 A normal boot writes nothing to the SPI flash
+
+**Before:** slot A runs, no trial.
+
+**Do.**
+
+```
+# fw_printenv devctl_slot upgrade_available bootcount
+# md5sum /dev/mtd0
+# reboot
+```
+
+Log in again (do not press a key at the countdown), run `md5sum /dev/mtd0`,
+`reboot`, log in, and run it a third time. Then:
+
+```
+# journalctl -b -u devctl-confirm-boot.service --no-pager
+```
+
+**Must see.** `devctl_slot=A`, `upgrade_available=0`, `bootcount=0`. The three
+`md5sum` lines are identical (the whole 2 MiB flash: U-Boot and both
+environment copies). The journal shows
+`confirm-boot: no update on trial (upgrade_available=0): nothing to do` and
+`Finished devctl-confirm-boot.service`.
+
+**Result:** md5 ______________ (three times the same: yes / no)
+
+### 4.2 Install into slot B, and its trial
+
+**Before:** slot A runs. **After:** slot B runs, confirmed.
+
+**Do.** Leave a mark in `/etc` and `/root` (4.3 looks for it), then update:
+
+```
+# date > /etc/gate4-mark; cp /etc/gate4-mark /root/gate4-mark; sync
+# devctl-update /data/update.swu; echo "exit status $?"
+# fw_printenv devctl_slot upgrade_available bootcount
+```
+
+**Must see.** SWUpdate's lines end with `SWUpdate was successful !`; the last
+two lines are
+
+```
+Installed to slot B. Reboot to try it.
+exit status 0
+```
+
+and `fw_printenv` prints `devctl_slot=B`, `upgrade_available=1`,
+`bootcount=0`.
+
+**Do.** `# reboot`, and this time **press a key at the countdown**. At the
+U-Boot prompt:
+
+```
+=> printenv devctl_slot upgrade_available bootcount
+=> boot
+```
+
+**Must see.** Before the countdown, a `Saving Environment to SPIFlash...`
+line ending in `OK` (U-Boot counting the start). `printenv` shows
+`devctl_slot=B`, `upgrade_available=1`, `bootcount=1`. After `boot`, the
+board starts Linux. Log in:
+
+```
+# cat /proc/cmdline
+# journalctl -b -u devctl-confirm-boot.service --no-pager
+# fw_printenv devctl_slot upgrade_available bootcount
+```
+
+**Must see.** `/proc/cmdline` holds `devctl.slot=B`. The journal shows
+`confirm-boot: slot B confirmed: upgrade_available=0, bootcount=0`.
+`fw_printenv` prints `devctl_slot=B`, `upgrade_available=0`, `bootcount=0`.
+Reboot once more without pressing a key: no `Saving Environment` line before
+the countdown, and the board starts slot B again (`devctl.slot=B`).
+
+**Result:** ______________
+
+### 4.3 The update kept the claim, the name, Wi-Fi and /etc
+
+**Before and after:** slot B runs.
+
+**Do.** From the PC:
+
+```sh
+$ ssh -i devctl-<id>-id_ed25519 root@devices-controller-<id>.local
+```
+
+then on the board (in that SSH session):
+
+```
+# cat /proc/sys/kernel/hostname /etc/hostname
+# cat /etc/gate4-mark /root/gate4-mark
+# iw dev wlan0 link
+# ip addr show wlan0
+```
+
+**Must see.** The login needs no password, shows no claim message and **no**
+host-key warning: the claimed key and the SSH host key were on `/data` and
+survived. Both names are the `devices-controller-<id>` of before. Both mark
+files print the date written in 4.2. `iw` shows `Connected to` your network,
+and `wlan0` has an address.
+
+**Result:** ______________
+
+### 4.4 Update again: back to slot A
+
+**Before:** slot B runs. **After:** slot A runs, confirmed.
+
+**Do.** On the serial console:
+
+```
+# devctl-update /data/update.swu; echo "exit status $?"
+# fw_printenv devctl_slot upgrade_available bootcount
+# reboot
+```
+
+Do not press a key. Log in, then:
+
+```
+# cat /proc/cmdline
+# journalctl -b -u devctl-confirm-boot.service --no-pager
+# fw_printenv devctl_slot upgrade_available bootcount
+```
+
+**Must see.** `Installed to slot A. Reboot to try it.`, `exit status 0`, and
+`devctl_slot=A`, `upgrade_available=1`, `bootcount=0` before the reboot.
+After it: `devctl.slot=A`,
+`confirm-boot: slot A confirmed: upgrade_available=0, bootcount=0`, and
+`devctl_slot=A`, `upgrade_available=0`, `bootcount=0`.
+
+**Result:** ______________
+
+### 4.5 Two updates without a reboot: the second refuses
+
+**Before:** slot A runs. **After:** slot B runs, confirmed.
+
+**Do.**
+
+```
+# devctl-update /data/update.swu; echo "exit status $?"
+# devctl-update /data/update.swu; echo "exit status $?"
+# fw_printenv devctl_slot upgrade_available bootcount
+```
+
+**Must see.** The first ends with `Installed to slot B. Reboot to try it.`
+and `exit status 0`. The second prints no SWUpdate lines, only
+
+```
+devctl-update: slot B is installed and on trial from the next boot (upgrade_available=1, devctl_slot=B): reboot to try it before installing again
+exit status 2
+```
+
+and `fw_printenv` still prints `devctl_slot=B`, `upgrade_available=1`,
+`bootcount=0`.
+
+**Do.** `# reboot`, no key. Log in and check as in 4.2: `devctl.slot=B`,
+`slot B confirmed`, `upgrade_available=0`.
+
+**Result:** ______________
+
+### 4.6 A changed file and a foreign key are refused
+
+**Before and after:** slot B runs; the environment does not change. Slot A
+is written by the changed file and then holds a damaged image (4.7 and 4.8
+replace it).
+
+**Do.** Note the start of slot A's partition (the image is 46 MB; the first
+48 MiB cover it):
+
+```
+# a=$(/usr/libexec/devctl/devctl-slot partition rootfs_a); echo "$a"
+# dd if="$a" bs=1M count=48 2>/dev/null | md5sum
+```
+
+Then the file signed with the other key:
+
+```
+# devctl-update /data/other-key.swu; echo "exit status $?"
+# fw_printenv devctl_slot upgrade_available bootcount
+# dd if="$a" bs=1M count=48 2>/dev/null | md5sum
+```
+
+**Must see.** SWUpdate refuses the signature: `[ERROR]` lines with
+`EVP_DigestVerifyFinal failed`, then `Error Verifying Data` and
+`SWUpdate *failed* !`. The last lines are
+
+```
+devctl-update: swupdate failed (exit 1); the U-Boot environment still boots slot B (devctl_slot=B, upgrade_available=0); slot A may hold a partial image
+exit status 1
+```
+
+(Here nothing was written: the signature is checked before the image.)
+`fw_printenv`: `devctl_slot=B`, `upgrade_available=0`, `bootcount=0`. The
+second `md5sum` equals the first: slot A was not touched.
+
+**Do.** Then the file with one byte changed:
+
+```
+# devctl-update /data/one-byte.swu; echo "exit status $?"
+# fw_printenv devctl_slot upgrade_available bootcount
+# dd if="$a" bs=1M count=48 2>/dev/null | md5sum
+```
+
+**Must see.** SWUpdate writes the whole image while it reads it, and
+compares the checksum at the end: an `[ERROR]` line
+`HASH mismatch : <expected> <--> <actual>` (other `[ERROR]` lines may
+follow), then `SWUpdate *failed* !`, and
+the same two last lines as above (`swupdate failed (exit 1)`, `still boots
+slot B`, `exit status 1`). `fw_printenv` is unchanged: `devctl_slot=B`,
+`upgrade_available=0`, `bootcount=0`. The `md5sum` now differs: slot A holds
+the damaged image, and nothing points at it.
+
+**Do.** `# reboot`, no key.
+
+**Must see.** No `Saving Environment` line; the board starts slot B
+(`devctl.slot=B` in `/proc/cmdline`).
+
+**Result:** other key ______________ one byte ______________
+
+### 4.7 SWUpdate is not a service, and the only open port is SSH
+
+**Before and after:** slot B runs.
+
+**Do.**
+
+```
+# systemctl is-enabled swupdate.service swupdate.socket
+# systemctl is-active swupdate.service swupdate.socket
+# awk '$4 == "0A" { print FILENAME, $2 }' /proc/net/tcp /proc/net/tcp6
+```
+
+(The image has no `netstat`; the kernel's socket tables say the same: state
+`0A` is "listening", and the address is hexadecimal `address:port`.)
+
+**Must see.** `is-enabled` prints `disabled` twice and `is-active` prints
+`inactive` twice. The listening sockets are
+
+```
+/proc/net/tcp 3500007F:0035
+/proc/net/tcp 3600007F:0035
+/proc/net/tcp6 00000000000000000000000000000000:0016
+```
+
+in any order: port 22 (`0016`, SSH) on every address (it shows as
+`/proc/net/tcp 00000000:0016` instead if the kernel has no IPv6), and port 53
+(`0035`) on `127.0.0.53` and `127.0.0.54` only (systemd-resolved's local DNS
+stub, reachable from the board itself only; one or both lines may be
+missing). Any other line is a fault: copy the output.
+
+**Result:** ______________
+
+### 4.8 The new slot cannot be loaded: U-Boot returns at once
+
+**Before:** slot B runs. **After:** slot B runs, slot A's start is zeros.
+
+**Do.**
+
+```
+# devctl-update /data/update.swu; echo "exit status $?"
+# a=$(/usr/libexec/devctl/devctl-slot partition rootfs_a); echo "$a"
+# dd if=/dev/zero of="$a" bs=1M count=1
+# sync
+# fw_printenv devctl_slot upgrade_available bootcount
+# reboot
+```
+
+Do not press a key.
+
+**Must see.** `Installed to slot A. Reboot to try it.` and `exit status 0`;
+`dd` reports `1+0 records in`, `1+0 records out`; `fw_printenv` prints
+`devctl_slot=A`, `upgrade_available=1`, `bootcount=0`. Then in **one** start,
+without a second reset: a `Saving Environment to SPIFlash...` line before
+the countdown, an error from `sqfsload` after it (for example
+`** Unrecognized filesystem type **`), a second `Saving Environment to
+SPIFlash...` line ending in `OK` (the return), and Linux starting. Log in:
+
+```
+# cat /proc/cmdline
+# fw_printenv devctl_slot upgrade_available bootcount
+# journalctl -b -u devctl-confirm-boot.service --no-pager
+```
+
+**Must see.** `devctl.slot=B`; `devctl_slot=B`, `upgrade_available=0`,
+`bootcount=0`; `confirm-boot: no update on trial (upgrade_available=0):
+nothing to do`.
+
+**Result:** ______________
+
+### 4.9 A new slot that does not start: back after three attempts
+
+**Before:** slot B runs. **After:** slot B runs, slot A holds the broken
+image.
+
+**Do.**
+
+```
+# devctl-update /data/broken-init.swu; echo "exit status $?"
+# fw_printenv devctl_slot upgrade_available bootcount
+# reboot
+```
+
+Do not press a key during the whole step; just watch. It takes a few
+minutes.
+
+**Must see.** `Installed to slot A. Reboot to try it.`, `exit status 0`, and
+`devctl_slot=A`, `upgrade_available=1`, `bootcount=0`. Then three times:
+`Saving Environment to SPIFlash...` (U-Boot counting), `devctl.slot=A` in the
+kernel's command line, the kernel starting, the line
+`GATE4: broken init, exiting`, then
+`Kernel panic - not syncing: Attempted to kill init! exitcode=0x00000100` and
+`Rebooting in 10 seconds..`, and the board restarting about 10 seconds later.
+At the fourth start, before the countdown:
+`Warning: Bootlimit (3) exceeded. Using altbootcmd.`, a `Saving Environment
+to SPIFlash...` line ending in `OK`, and slot B starting. Log in:
+
+```
+# cat /proc/cmdline
+# fw_printenv devctl_slot upgrade_available bootcount
+```
+
+**Must see.** `devctl.slot=B`; `devctl_slot=B`, `upgrade_available=0`,
+`bootcount=0`.
+
+**Result:** ______________ (starts of slot A seen: ______)
+
+### 4.10 Power cut in the middle of an update
+
+**Before:** slot B runs. **After:** slot A runs, confirmed.
+
+**Do.**
+
+```
+# devctl-update /data/update.swu
+```
+
+About 5 seconds after the first `[TRACE]` line that says
+`Installing STREAM devices-controller-image-orange-pi-zero-plus.squashfs`,
+unplug the power (both cables, see "Power-cycling"). Wait 5 seconds, plug it
+back in. Do not press a key.
+
+**Must see.** No `Saving Environment` line before the countdown, and slot B
+starts (`devctl.slot=B`). Log in:
+
+```
+# cat /proc/cmdline
+# fw_printenv devctl_slot upgrade_available bootcount
+# devctl-update /data/update.swu; echo "exit status $?"
+# fw_printenv devctl_slot upgrade_available bootcount
+# reboot
+```
+
+**Must see.** `devctl_slot=B`, `upgrade_available=0`, `bootcount=0` after
+the power cut. The new `devctl-update` works (nothing is left from the cut
+run): `Installed to slot A. Reboot to try it.`, `exit status 0`, then
+`devctl_slot=A`, `upgrade_available=1`, `bootcount=0`. After the reboot slot
+A runs and is confirmed (`devctl.slot=A`, `slot A confirmed`).
+
+If the power was cut too late (after `Installed to slot A`), the board
+starts slot A on trial: note it, and confirm it as above.
+
+**Result:** ______________
+
+### 4.11 An erased environment
+
+**Before:** slot A runs. **After:** slot B runs, the environment is saved
+again.
+
+**Do.** `# reboot` and **press a key at the countdown**. At the prompt:
+
+```
+=> sf probe
+=> sf erase 0x180000 0x20000
+=> boot
+```
+
+**Must see.** `sf probe` names the flash (`SF: Detected ...`). `sf erase`
+ends with `OK`. `boot` uses the environment U-Boot already holds in RAM and
+starts slot A. Log in:
+
+```
+# cat /proc/cmdline
+# fw_printenv devctl_slot upgrade_available bootcount
+```
+
+**Must see.** `devctl.slot=A`. `fw_printenv` first prints
+`Cannot read environment, using default` and then the built-in defaults:
+`devctl_slot=A`, `upgrade_available=0`, `bootcount=0`.
+
+**Do.**
+
+```
+# devctl-update /data/update.swu; echo "exit status $?"
+# fw_printenv devctl_slot upgrade_available bootcount
+# fw_printenv bootcmd
+# reboot
+```
+
+Do not press a key.
+
+**Must see.** SWUpdate may also print `Cannot read environment, using
+default`; it ends with `Installed to slot B. Reboot to try it.` and
+`exit status 0`. Now `fw_printenv` prints **no** warning:
+`devctl_slot=B`, `upgrade_available=1`, `bootcount=0`, and
+`bootcmd=if run devctl_find_disk; then setenv devctl_try_slot ${devctl_slot}; run devctl_try; run devctl_fallback; else true; fi`
+(SWUpdate saved the whole default environment with the three values). After
+the reboot slot B runs and is confirmed (`devctl.slot=B`,
+`slot B confirmed`). Then `# reboot` once more, press a key, and at the
+prompt:
+
+```
+=> printenv bootcmd
+=> boot
+```
+
+**Must see.** No `bad CRC` warning in U-Boot's start-up lines, and
+`printenv` prints the same `bootcmd=...` line.
+
+**Result:** ______________
+
+### 4.12 Damaged data after an install: degraded on the new slot, then back
+
+This damages `data` as in 2.13: **the claim, the host key and the hostname
+file are lost**, and the board is unclaimed afterwards.
+
+**Before:** slot B runs. **After:** slot B runs with a new, empty `data`.
+
+**Do.** On the serial console:
+
+```
+# devctl-update /data/update.swu; echo "exit status $?"
+# fw_printenv devctl_slot upgrade_available bootcount
+# dev=$(/usr/libexec/devctl/devctl-slot partition data); echo "$dev"
+# dd if=/dev/urandom of="$dev" bs=1M count=4
+# sync
+# echo b > /proc/sysrq-trigger
+```
+
+**Must see.** `Installed to slot A. Reboot to try it.`, `exit status 0`,
+`devctl_slot=A`, `upgrade_available=1`, `bootcount=0`, and a device ending
+in `3`. The board restarts at once. Do not press a key. It starts slot A,
+with the degraded-boot line
+`DEVCTL: /data is not available - DEGRADED BOOT: nothing persists, SSH is off. Recover from this console.`
+Log in on the serial console:
+
+```
+# cat /proc/cmdline
+# mountpoint /data
+# journalctl -b -u devctl-confirm-boot.service --no-pager
+# fw_printenv devctl_slot upgrade_available bootcount
+```
+
+**Must see.** `devctl.slot=A`; `/data is not a mountpoint`;
+`confirm-boot: /data is not mounted (degraded boot): trial of slot A left open, U-Boot returns to the other slot after the remaining attempts`;
+`devctl_slot=A`, `upgrade_available=1`, `bootcount=1`.
+
+**Do.** `# reboot` twice more, logging in on the console each time and
+running `fw_printenv bootcount` (`2`, then `3`; slot A, degraded, each
+time). Then `# reboot` a third time.
+
+**Must see.** At that fourth start:
+`Warning: Bootlimit (3) exceeded. Using altbootcmd.`, a `Saving Environment
+to SPIFlash...` line ending in `OK`, and slot B starting (still degraded:
+`data` is still damaged). Log in:
+
+```
+# cat /proc/cmdline
+# fw_printenv devctl_slot upgrade_available bootcount
+```
+
+**Must see.** `devctl.slot=B`; `devctl_slot=B`, `upgrade_available=0`,
+`bootcount=0`.
+
+**Recover** as in 2.13 ("**Recover.**": zero the partition and reboot). The
+board comes back on slot B with a new, empty `data` and is unclaimed; claim
+it again as in 3.9 if you go on using it (the PC warns about the changed
+host key: `ssh-keygen -R devices-controller-<id>.local`). The update files
+on `/data` are gone with it.
+
+**Result:** ______________
+
+### 4.13 Kernel panic and a stopped systemd restart the board
+
+Each part restarts the board.
+
+**Do.** On the serial console:
+
+```
+# sync
+# echo c > /proc/sysrq-trigger
+```
+
+**Must see.** `sysrq: Trigger a crash`, then
+`Kernel panic - not syncing: sysrq triggered crash`, then
+`Rebooting in 10 seconds..`, and about 10 seconds later the U-Boot start-up
+banner. The board starts slot B as before.
+
+**Do.** Log in on the serial console again:
+
+```
+# sync
+# kill -STOP 1
+```
+
+**Must see.** Nothing happens: the kernel does not deliver `SIGSTOP` (nor
+`SIGKILL`) to PID 1 (`kernel/signal.c`: "SIGKILL and SIGSTOP may not be sent
+to the global init"). The shell prompt comes back; after 60 seconds the board
+still runs and `systemctl is-system-running` answers. So stopping systemd
+needs another way, the one of 3.16:
+
+```
+# kill -SEGV 1
+```
+
+**Must see.** As in 3.16: systemd's line ending in `Freezing execution.`, no
+further output, and within about 30 seconds (the watchdog's 16 seconds plus
+the time systemd had last fed it) the U-Boot banner; the board starts
+slot B. Nothing was run to confirm on this board that `kill -SEGV 1` freezes
+systemd; if nothing happens within one minute, note the last console lines,
+power-cycle, and report it.
+
+**Result:** panic: restart after ______ s; `kill -STOP 1`: ______;
+watchdog: restart after ______ s
+
+**Afterwards.** Remove the update files from `/data`
+(`rm /data/*.swu`, if `data` was not re-created in 4.12) and, on the PC,
+`build/gate4` with the other key pair: `rm -rf build/gate4`.
+
+---
+
+## Gate 4 summary
+
+| Step | Result |
+|---|---|
+| 4.1 Three boots: `md5sum /dev/mtd0` identical | |
+| 4.2 Install to B: `Installed to slot B`; trial `bootcount=1`; confirmed, `upgrade_available=0` | |
+| 4.3 After the update: key, host key, name, Wi-Fi, `/etc` and `/root` marks kept | |
+| 4.4 Update again: back on A, confirmed | |
+| 4.5 Second `devctl-update` before a reboot refused (status 2) | |
+| 4.6 Other key refused, slot A untouched; one byte changed refused, environment unchanged | |
+| 4.7 `swupdate` units disabled and inactive; only port 22 open (and 53 on loopback) | |
+| 4.8 Zeroed new slot: back to the old slot in the same start | |
+| 4.9 Broken init: three panicking starts, back to B on the fourth | |
+| 4.10 Power cut during the update: B starts, the next update works | |
+| 4.11 Erased environment: update works, `bootcmd` saved, no bad-CRC warning | |
+| 4.12 Damaged data: degraded trial stays open, back to B after three starts | |
+| 4.13 Panic: restart after ~10 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart | |

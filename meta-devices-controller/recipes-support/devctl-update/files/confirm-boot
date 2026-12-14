@@ -1,0 +1,91 @@
+#!/bin/sh
+# confirm-boot: closes the trial of a newly installed slot once the system is
+# up. Run by devctl-confirm-boot.service after multi-user.target.
+#
+# devctl-update leaves upgrade_available=1, bootcount=0 and devctl_slot naming
+# the new slot. While upgrade_available is 1, U-Boot counts every start in
+# bootcount and returns to the other slot once bootcount passes bootlimit. This
+# script ends the trial with ONE write of the environment, setting
+# upgrade_available=0 and bootcount=0 together, and only when
+#   - upgrade_available is 1 (anything else, unset included, is no trial: U-Boot
+#     reads it the same way);
+#   - the running slot (devctl-slot running) is the slot on trial: the one U-Boot
+#     boots for devctl_slot, B for "B" and A for anything else, unset included;
+#   - the data partition is mounted on /data (a degraded boot is not a good
+#     boot: the trial stays open and U-Boot returns to the other slot).
+# Otherwise it writes nothing, says why, and exits 0.
+#
+# A failed write is reported, never claimed: the script exits non-zero (the
+# unit fails) and says the slot is NOT confirmed. After the write it reads
+# upgrade_available back; anything but 0 is a failed write too.
+#
+# All output goes to the journal through the unit. Test seams: DEVCTL_SLOT_BIN,
+# DEVCTL_DATA_MOUNT.
+set -u
+
+SLOT_BIN=${DEVCTL_SLOT_BIN:-/usr/libexec/devctl/devctl-slot}
+DATA=${DEVCTL_DATA_MOUNT:-/data}
+
+log() {
+	printf 'confirm-boot: %s\n' "$*"
+}
+
+if ! trial=$(fw_printenv -n upgrade_available 2>/dev/null); then
+	log "the U-Boot environment cannot be read (fw_printenv failed): nothing confirmed"
+	exit 0
+fi
+if [ "$trial" != 1 ]; then
+	log "no update on trial (upgrade_available=${trial:-unset}): nothing to do"
+	exit 0
+fi
+
+if ! running=$("$SLOT_BIN" running 2>/dev/null); then
+	log "the running slot is unknown (devctl-slot running failed): trial left open"
+	exit 0
+fi
+case $running in
+A | B) ;;
+*)
+	log "the running slot is unknown (devctl-slot running printed '$running'): trial left open"
+	exit 0
+	;;
+esac
+
+if ! envslot=$(fw_printenv -n devctl_slot 2>/dev/null); then
+	log "devctl_slot cannot be read: trial left open"
+	exit 0
+fi
+tried=A
+[ "$envslot" = B ] && tried=B
+if [ "$running" != "$tried" ]; then
+	log "slot $running is running but slot $tried is on trial (devctl_slot=${envslot:-unset}): trial left open"
+	exit 0
+fi
+
+if ! mountpoint -q "$DATA" 2>/dev/null; then
+	log "$DATA is not mounted (degraded boot): trial of slot $running left open, U-Boot returns to the other slot after the remaining attempts"
+	exit 0
+fi
+
+# One write: libubootenv's script mode reads name=value lines from standard
+# input and stores the environment once, with both changes.
+printf 'upgrade_available=0\nbootcount=0\n' | fw_setenv -s -
+rc=$?
+after=$(fw_printenv -n upgrade_available 2>/dev/null) || after="(unreadable)"
+if [ "$rc" -ne 0 ]; then
+	# A store can fail after the new copy was written (libubootenv then
+	# marks the old copy obsolete); say what reads back, claim nothing.
+	if [ "$after" = 1 ]; then
+		log "fw_setenv failed (exit $rc): slot $running NOT confirmed, still on trial"
+	else
+		log "fw_setenv failed (exit $rc): the confirmation of slot $running is uncertain (upgrade_available reads back as '$after')"
+	fi
+	exit 1
+fi
+if [ "$after" != 0 ]; then
+	log "fw_setenv succeeded but upgrade_available reads back as '$after': slot $running NOT confirmed"
+	exit 1
+fi
+count=$(fw_printenv -n bootcount 2>/dev/null) || count="(unreadable)"
+log "slot $running confirmed: upgrade_available=0, bootcount=${count:-unset}"
+exit 0
