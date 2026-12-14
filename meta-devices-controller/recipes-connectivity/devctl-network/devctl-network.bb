@@ -2,7 +2,7 @@ SUMMARY = "Devices Controller network configuration: systemd-networkd + wpa_supp
 DESCRIPTION = "Ships the eth0 and wlan0 .network units, the wpa_supplicant@wlan0 \
 configuration, timesyncd NTP servers and a wait-online '--any --timeout' drop-in \
 (so the clock syncs and boot does not stall), and enables networkd, resolved and \
-wpa_supplicant. Only wlan0 is configured; wlan1 (the driver's second interface) \
+wpa_supplicant. Masks systemd-networkd-persistent-storage.service. Only wlan0 is configured; wlan1 (the driver's second interface) \
 is left alone. BusyBox stays the userland; iproute2 handles ip/route."
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
@@ -68,6 +68,13 @@ do_install() {
     # wait-online: succeed on any one link + bounded timeout (no ~120s stall).
     install -d ${D}${nonarch_libdir}/systemd/system/systemd-networkd-wait-online.service.d
     install -m 0644 ${UNPACKDIR}/wait-online-any.conf ${D}${nonarch_libdir}/systemd/system/systemd-networkd-wait-online.service.d/10-devctl-wait-online.conf
+
+    # networkd has no directory that survives a restart in this image (/var/lib
+    # is in RAM), and the unit that announces one runs while /var/lib is still
+    # read-only and fails at every boot: masked. The check and the details are
+    # in classes/devctl-image-checks.bbclass (devctl_check_networkd_storage).
+    install -d ${D}${sysconfdir}/systemd/system
+    ln -s /dev/null ${D}${sysconfdir}/systemd/system/systemd-networkd-persistent-storage.service
 }
 
 # Render wpa_supplicant-wlan0.conf from the template, substituting the values

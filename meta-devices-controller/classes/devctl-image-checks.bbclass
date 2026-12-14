@@ -53,6 +53,7 @@ devctl_image_checks() {
 	devctl_check_ssh_claim
 	devctl_check_root_overlay_mode
 	devctl_check_network
+	devctl_check_networkd_storage
 	devctl_check_hostname
 	devctl_check_avahi
 	devctl_check_one_mdns_responder
@@ -484,6 +485,29 @@ devctl_check_network() {
 		devctl_check_failed "wlan1 is named in $(echo $named): only wlan0 is configured and nothing may wait for wlan1"
 	else
 		bbplain "devctl-image-checks: files naming wlan1: none"
+	fi
+}
+
+# systemd-networkd-persistent-storage.service tells networkd that
+# /var/lib/systemd/network keeps its content over a restart. In this image
+# /var/lib is in the RAM-backed /var/volatile (volatile-binds), so networkd
+# has no such directory. The unit also runs before /var/lib is made writable:
+# left on, it fails at every boot on the read-only root with status
+# 238/STATE_DIRECTORY (runbook 2.7), and "systemctl --failed" lists it. So the
+# unit is masked: a link to /dev/null in ${sysconfdir}/systemd/system. The
+# link is only read, never followed.
+devctl_check_networkd_storage() {
+	unit=systemd-networkd-persistent-storage.service
+	link=$(devctl_image_path_nofollow ${sysconfdir}/systemd/system/$unit)
+	if [ -L "$link" ]; then
+		target=$(readlink "$link")
+		bbplain "devctl-image-checks: $unit: symbolic link to $target"
+		if [ "$target" != /dev/null ]; then
+			devctl_check_failed "$unit in ${sysconfdir}/systemd/system links to $target, not to /dev/null: the unit is not masked"
+		fi
+	else
+		bbplain "devctl-image-checks: $unit: no symbolic link in ${sysconfdir}/systemd/system"
+		devctl_check_failed "$unit is not masked: it runs while /var/lib is read-only and fails at every boot"
 	fi
 }
 
