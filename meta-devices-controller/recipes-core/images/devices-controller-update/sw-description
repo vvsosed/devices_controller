@@ -1,0 +1,39 @@
+software =
+{
+    version = "@@DISTRO_VERSION@@";
+    description = "Devices Controller firmware";
+
+    @@DEVCTL_HW_NAME@@ = {
+        hardware-compatibility: [ "@@DEVCTL_HW_REVISION@@" ];
+        stable = {
+            slot-a = {
+                images: ( {
+                    filename = "devices-controller-image-@@MACHINE@@.squashfs";
+                    device = "/run/devctl-update/target";
+                    type = "raw";
+                    installed-directly = true;
+                    sha256 = "$swupdate_get_sha256(devices-controller-image-@@MACHINE@@.squashfs)";
+                } );
+                bootenv: (
+                    { name = "devctl_slot"; value = "A"; },
+                    { name = "upgrade_available"; value = "1"; },
+                    { name = "bootcount"; value = "0"; }
+                );
+            };
+            slot-b = {
+                images: ( {
+                    filename = "devices-controller-image-@@MACHINE@@.squashfs";
+                    device = "/run/devctl-update/target";
+                    type = "raw";
+                    installed-directly = true;
+                    sha256 = "$swupdate_get_sha256(devices-controller-image-@@MACHINE@@.squashfs)";
+                } );
+                bootenv: (
+                    { name = "devctl_slot"; value = "B"; },
+                    { name = "upgrade_available"; value = "1"; },
+                    { name = "bootcount"; value = "0"; }
+                );
+            };
+        };
+    };
+}

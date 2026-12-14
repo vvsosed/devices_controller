@@ -2,19 +2,31 @@
 # image file made from it, is not what the board needs to boot.
 #
 # Root file system checks (devctl_image_checks) look at ${IMAGE_ROOTFS} as it
-# will be packed. They run in do_image as the last IMAGE_PREPROCESS_COMMAND,
-# so after do_rootfs has run every ROOTFS_POSTPROCESS_COMMAND: overlayfs-etc's
-# step that renames /sbin/init and installs the pre-init, the read-only-rootfs
-# hook, the password and login features. Each check prints what it saw and
-# reports every problem it finds with devctl_check_failed; once all checks
-# have run, the build stops if any problem was reported, so a single build
-# shows every failing check.
+# will be packed. They run when do_image ends, as its postfunc: after
+# do_rootfs has run every ROOTFS_POSTPROCESS_COMMAND (overlayfs-etc's step
+# that renames /sbin/init and installs the pre-init, the read-only-rootfs
+# hook, the password and login features) and after do_image has run every
+# IMAGE_PREPROCESS_COMMAND. Not as one of those: a class inherited after this
+# one (oe-core's image-combined-dbg, which copies the debug files into the
+# root, comes through IMAGE_CLASSES, inherited at the end of the recipe) or a
+# bbappend of the image appends its command after ours. Nothing changes the
+# root between do_image and the do_image_<type> tasks that pack it (no layer
+# used here adds a do_image postfunc or a task in between). Each check prints
+# what it saw and reports every problem it finds with devctl_check_failed;
+# once all checks have run, the build stops if any problem was reported, so a
+# single build shows every failing check.
 #
 # To add a root file system check: write a devctl_check_<what> function in
-# the "Checks" section and call it from devctl_image_checks. Paths in the
-# image are ${IMAGE_ROOTFS}/<path>. test -e and test -f follow symbolic links
-# on the build host, so a link with an absolute target is resolved outside the
-# image: look at links with test -L and readlink.
+# the "Checks" section and call it from devctl_image_checks. Get the build
+# host's path of a file in the image with devctl_image_path <path> (every
+# symbolic link resolved inside the image, as on the device) or
+# devctl_image_path_nofollow <path> (all but the last component: to look at a
+# link itself with test -L and readlink). Never test, read or grep
+# ${IMAGE_ROOTFS}/<path> directly: test -e, -f, -x, cat and grep follow links
+# on the build host, where a link with an absolute target leads out of the
+# image (the image has hundreds of absolute links: /usr/bin/awk ->
+# /usr/bin/busybox.nosuid, every enabled unit). grep -r follows only the
+# links given on its command line, which devctl_image_path resolves.
 #
 # The image file check (devctl_image_file_checks) runs in do_image_complete,
 # after the SquashFS has been made.
@@ -46,19 +58,72 @@ devctl_image_checks() {
 	devctl_check_one_mdns_responder
 	devctl_check_zram
 	devctl_check_watchdog
+	devctl_check_update
+	devctl_check_no_private_key
 	if [ "$devctl_failures" -gt 0 ]; then
 		bbfatal "devctl-image-checks: $devctl_failures problem(s) in the root file system, listed above"
 	fi
 	bbplain "devctl-image-checks: root file system checks passed"
 }
-IMAGE_PREPROCESS_COMMAND:append = " devctl_image_checks"
+do_image[postfuncs] += "devctl_image_checks"
+
+# devctl_image_path <path>: the build host's path of <path> in the image, with
+# every symbolic link on the way resolved inside ${IMAGE_ROOTFS}: an absolute
+# target from the image's root, a relative one from the link's directory, ".."
+# never above the root. Nothing on the way is followed on the build host. The
+# path printed need not exist; a loop of links prints a path that does not.
+# (Run in $(...), so its variables do not leak into the caller's.)
+devctl_image_path() {
+	rest=$1
+	resolved=
+	hops=0
+	while [ -n "$rest" ]; do
+		comp=${rest%%/*}
+		case "$rest" in
+		*/*) rest=${rest#*/} ;;
+		*) rest= ;;
+		esac
+		case "$comp" in
+		"" | .) ;;
+		..) resolved=${resolved%/*} ;;
+		*)
+			if [ -L "${IMAGE_ROOTFS}$resolved/$comp" ]; then
+				hops=$(expr $hops + 1)
+				if [ "$hops" -gt 40 ]; then
+					echo "${IMAGE_ROOTFS}/.devctl-link-loop"
+					return 0
+				fi
+				target=$(readlink "${IMAGE_ROOTFS}$resolved/$comp")
+				case "$target" in
+				/*) resolved= ;;
+				esac
+				rest=$target/$rest
+			else
+				resolved=$resolved/$comp
+			fi
+			;;
+		esac
+	done
+	echo "${IMAGE_ROOTFS}$resolved"
+}
+
+# devctl_image_path_nofollow <path>: as devctl_image_path, but the last
+# component is not followed, so a link there can be looked at itself.
+devctl_image_path_nofollow() {
+	echo "$(devctl_image_path "$(dirname "$1")")/$(basename "$1")"
+}
+
+# devctl_image_name <host path>: the path in the image, for messages.
+devctl_image_name() {
+	echo "$1" | sed "s#^${IMAGE_ROOTFS}##"
+}
 
 # --- Checks -------------------------------------------------------------------
 
 # U-Boot loads the kernel and device tree from /boot/fitImage inside the slot.
 # Its SquashFS reader does not follow symbolic links.
 devctl_check_fitimage() {
-	f=${IMAGE_ROOTFS}/boot/fitImage
+	f=$(devctl_image_path_nofollow /boot/fitImage)
 	if [ -L "$f" ]; then
 		bbplain "devctl-image-checks: /boot/fitImage: symbolic link to $(readlink "$f")"
 		devctl_check_failed "/boot/fitImage is a symbolic link; U-Boot's SquashFS reader needs a regular file"
@@ -78,19 +143,21 @@ devctl_check_fitimage() {
 }
 
 # The kernel starts /sbin/init: it must be the devctl pre-init (overlayfs-etc,
-# OVERLAYFS_ETC_INIT_TEMPLATE), which ends by starting /sbin/init.orig.
+# OVERLAYFS_ETC_INIT_TEMPLATE), which ends by starting /sbin/init.orig: that
+# must lead, inside the image, to an executable file (systemd).
 devctl_check_preinit() {
-	init=${IMAGE_ROOTFS}/sbin/init
-	orig=${IMAGE_ROOTFS}/sbin/init.orig
-	if [ -L "$orig" ]; then
-		bbplain "devctl-image-checks: /sbin/init.orig: symbolic link to $(readlink "$orig")"
-	elif [ -e "$orig" ]; then
+	init=$(devctl_image_path /sbin/init)
+	link=$(devctl_image_path_nofollow /sbin/init.orig)
+	orig=$(devctl_image_path /sbin/init.orig)
+	if [ -L "$link" ]; then
+		bbplain "devctl-image-checks: /sbin/init.orig: symbolic link to $(readlink "$link"), leads to $(devctl_image_name "$orig")"
+	elif [ -e "$link" ]; then
 		bbplain "devctl-image-checks: /sbin/init.orig: present"
 	else
 		bbplain "devctl-image-checks: /sbin/init.orig: missing"
 	fi
-	if [ ! -e "$orig" ]; then
-		devctl_check_failed "/sbin/init.orig is missing or a dangling link: the pre-init has no init to start"
+	if [ ! -f "$orig" ] || [ ! -x "$orig" ]; then
+		devctl_check_failed "/sbin/init.orig is missing or does not lead to an executable file in the image: the pre-init has no init to start"
 	fi
 	if [ -f "$init" ] && grep -qxF '# devctl-preinit' "$init"; then
 		bbplain "devctl-image-checks: /sbin/init: has the line '# devctl-preinit'"
@@ -107,7 +174,7 @@ devctl_check_preinit() {
 # read-only, so the mount point must exist in the image; anything in it would
 # be hidden by the mount.
 devctl_check_data_mountpoint() {
-	dir=${IMAGE_ROOTFS}/data
+	dir=$(devctl_image_path_nofollow /data)
 	if [ -L "$dir" ] || [ ! -d "$dir" ]; then
 		bbplain "devctl-image-checks: /data: missing or not a directory"
 		devctl_check_failed "/data is missing or not a directory"
@@ -125,7 +192,7 @@ devctl_check_data_mountpoint() {
 # Logs are not persistent (spec 8.4): /var/log is in the RAM-backed
 # /var/volatile.
 devctl_check_volatile_log() {
-	log=${IMAGE_ROOTFS}/var/log
+	log=$(devctl_image_path_nofollow /var/log)
 	if [ -L "$log" ]; then
 		target=$(readlink "$log")
 		bbplain "devctl-image-checks: /var/log: symbolic link to $target"
@@ -143,7 +210,7 @@ devctl_check_volatile_log() {
 # uncompressed Image next to it is about 30 MB of nothing (kernel-base must
 # not recommend kernel-image: recipes-kernel/linux/linux-mainline_%.bbappend).
 devctl_check_no_plain_kernel() {
-	boot=${IMAGE_ROOTFS}/boot
+	boot=$(devctl_image_path /boot)
 	if [ ! -d "$boot" ]; then
 		bbplain "devctl-image-checks: /boot: missing"
 		return 0
@@ -159,10 +226,12 @@ devctl_check_no_plain_kernel() {
 # (/etc/fw_env.config) and U-Boot's built-in default environment
 # (/etc/u-boot-initial-env), which they use when the flash holds no valid
 # environment. An environment written without bootcmd leaves U-Boot at its
-# prompt.
+# prompt. Both are read where the links on the way lead inside the image
+# (/etc/u-boot-initial-env is a link to the versioned file).
 devctl_check_uboot_env_files() {
-	config=${IMAGE_ROOTFS}/etc/fw_env.config
-	defaults=${IMAGE_ROOTFS}/etc/u-boot-initial-env
+	config=$(devctl_image_path ${sysconfdir}/fw_env.config)
+	defaults=$(devctl_image_path ${sysconfdir}/u-boot-initial-env)
+	bbplain "devctl-image-checks: /etc/fw_env.config leads to $(devctl_image_name "$config"), /etc/u-boot-initial-env to $(devctl_image_name "$defaults")"
 	if [ -f "$config" ]; then
 		bbplain "devctl-image-checks: /etc/fw_env.config: $(grep -v '^#' "$config" | tr '\n' ';')"
 	else
@@ -189,7 +258,7 @@ devctl_check_uboot_env_files() {
 # module and the modules it needs there), and a modules-load.d file that
 # systemd-modules-load reads names it.
 devctl_check_wifi_driver() {
-	modules=${IMAGE_ROOTFS}${nonarch_base_libdir}/modules
+	modules=$(devctl_image_path ${nonarch_base_libdir}/modules)
 	# "|| true": BitBake runs shell functions with set -e, and these two
 	# fail when there is nothing to find.
 	found=$(find "$modules" -name 8189fs.ko -printf '%P ' 2>/dev/null || true)
@@ -199,7 +268,13 @@ devctl_check_wifi_driver() {
 		bbplain "devctl-image-checks: 8189fs.ko in ${nonarch_base_libdir}/modules: none"
 		devctl_check_failed "8189fs.ko (Wi-Fi driver) is not in ${nonarch_base_libdir}/modules"
 	fi
-	dep=$(cat "$modules"/*/modules.dep 2>/dev/null | grep -E '(^|/)8189fs\.ko:' || true)
+	dep=""
+	for kdir in "$modules"/*; do
+		f=$(devctl_image_path ${nonarch_base_libdir}/modules/$(basename "$kdir")/modules.dep)
+		if [ -f "$f" ]; then
+			dep="$dep$(grep -E '(^|/)8189fs\.ko:' "$f" || true)"
+		fi
+	done
 	if [ -n "$dep" ]; then
 		bbplain "devctl-image-checks: modules.dep: $dep"
 	else
@@ -208,7 +283,7 @@ devctl_check_wifi_driver() {
 	fi
 	autoload=""
 	for dir in ${sysconfdir}/modules-load.d ${nonarch_libdir}/modules-load.d; do
-		for conf in ${IMAGE_ROOTFS}$dir/*.conf; do
+		for conf in $(devctl_image_path $dir)/*.conf; do
 			if [ -f "$conf" ] && [ ! -L "$conf" ] && grep -qx '8189fs' "$conf"; then
 				autoload="$autoload $dir/$(basename "$conf")"
 			fi
@@ -225,14 +300,13 @@ devctl_check_wifi_driver() {
 # cfg80211 (a module: recipes-kernel/linux/files/devctl.cfg) loads the
 # regulatory database and its signature from the firmware directory when it
 # loads. The kernel reads them as /lib/firmware/<name>, which must lead to the
-# installed file inside the image (test -ef follows links on the build host,
-# so a /lib link with an absolute target fails this check).
+# installed file inside the image.
 devctl_check_regulatory_db() {
 	for name in regulatory.db regulatory.db.p7s; do
-		f=${IMAGE_ROOTFS}${nonarch_base_libdir}/firmware/$name
+		f=$(devctl_image_path_nofollow ${nonarch_base_libdir}/firmware/$name)
 		if [ -f "$f" ] && [ ! -L "$f" ]; then
 			bbplain "devctl-image-checks: ${nonarch_base_libdir}/firmware/$name: regular file, $(stat -c %s "$f") bytes"
-			if [ ! "${IMAGE_ROOTFS}/lib/firmware/$name" -ef "$f" ]; then
+			if [ ! "$(devctl_image_path /lib/firmware/$name)" -ef "$f" ]; then
 				devctl_check_failed "/lib/firmware/$name, where the kernel reads it, does not lead to ${nonarch_base_libdir}/firmware/$name in the image"
 			fi
 		else
@@ -254,7 +328,7 @@ devctl_check_regulatory_db() {
 # EnvironmentFile, so the last line of each variable is the one that counts,
 # and any line of DROPBEAR_RSAKEY_DIR that is not /etc/dropbear fails.
 devctl_check_dropbear() {
-	f=${IMAGE_ROOTFS}${sysconfdir}/default/dropbear
+	f=$(devctl_image_path_nofollow ${sysconfdir}/default/dropbear)
 	if [ -f "$f" ] && [ ! -L "$f" ]; then
 		bbplain "devctl-image-checks: ${sysconfdir}/default/dropbear: $(grep '^DROPBEAR' "$f" | tr '\n' ';')"
 		# "|| true": BitBake runs shell functions with set -e.
@@ -289,14 +363,14 @@ devctl_check_dropbear() {
 		bbplain "devctl-image-checks: ${sysconfdir}/default/dropbear: missing or not a regular file"
 		devctl_check_failed "${sysconfdir}/default/dropbear is missing or not a regular file"
 	fi
-	dropin=${IMAGE_ROOTFS}${systemd_system_unitdir}/dropbear.socket.d/10-devctl-require-data.conf
+	dropin=$(devctl_image_path_nofollow ${systemd_system_unitdir}/dropbear.socket.d/10-devctl-require-data.conf)
 	if [ -f "$dropin" ] && [ ! -L "$dropin" ] && grep -qx 'ConditionPathIsMountPoint=/data' "$dropin"; then
 		bbplain "devctl-image-checks: dropbear.socket.d/10-devctl-require-data.conf: has ConditionPathIsMountPoint=/data"
 	else
 		bbplain "devctl-image-checks: dropbear.socket.d/10-devctl-require-data.conf: missing or without ConditionPathIsMountPoint=/data"
 		devctl_check_failed "${systemd_system_unitdir}/dropbear.socket.d/10-devctl-require-data.conf is missing or lacks ConditionPathIsMountPoint=/data: Dropbear would run in a degraded boot"
 	fi
-	socket=${IMAGE_ROOTFS}${sysconfdir}/systemd/system/sockets.target.wants/dropbear.socket
+	socket=$(devctl_image_path_nofollow ${sysconfdir}/systemd/system/sockets.target.wants/dropbear.socket)
 	if [ -L "$socket" ]; then
 		bbplain "devctl-image-checks: dropbear.socket: enabled (link to $(readlink "$socket"))"
 	else
@@ -307,18 +381,20 @@ devctl_check_dropbear() {
 
 # The claim (devctl-ssh-bootstrap): the script and the login hook that starts
 # it are installed and executable, and so are the two Dropbear tools it runs
-# (symbolic links to dropbearmulti; test -x follows a relative link).
+# (symbolic links to dropbearmulti).
 devctl_check_ssh_claim() {
 	for f in ${sbindir}/dropbearkey ${sbindir}/dropbearconvert; do
-		if [ -x "${IMAGE_ROOTFS}$f" ]; then
-			bbplain "devctl-image-checks: $f: executable ($(readlink "${IMAGE_ROOTFS}$f" || echo file))"
+		p=$(devctl_image_path $f)
+		if [ -f "$p" ] && [ -x "$p" ]; then
+			bbplain "devctl-image-checks: $f: executable file $(devctl_image_name "$p")"
 		else
 			bbplain "devctl-image-checks: $f: missing or not executable"
 			devctl_check_failed "$f is missing or not executable: the claim cannot generate a key"
 		fi
 	done
 	for f in ${libexecdir}/devctl-ssh-bootstrap/claim ${sysconfdir}/profile.d/devctl-ssh-claim.sh; do
-		if [ -f "${IMAGE_ROOTFS}$f" ] && [ -x "${IMAGE_ROOTFS}$f" ]; then
+		p=$(devctl_image_path $f)
+		if [ -f "$p" ] && [ -x "$p" ]; then
 			bbplain "devctl-image-checks: $f: executable file"
 		else
 			bbplain "devctl-image-checks: $f: missing or not executable"
@@ -332,8 +408,18 @@ devctl_check_ssh_claim() {
 # 0755), and /root shows the upper directory's mode: root.mount must set 0700
 # (recipes-core/devctl-overlayfs-root/files/devctl-root-mode.conf).
 devctl_check_root_overlay_mode() {
-	dir=${IMAGE_ROOTFS}${systemd_system_unitdir}/root.mount.d
-	mode=$(cat "$dir"/*.conf 2>/dev/null | grep -x 'DirectoryMode=.*' | tail -n 1 || true)
+	dir=${systemd_system_unitdir}/root.mount.d
+	# The last DirectoryMode= line of the drop-ins, in name order, counts.
+	mode=""
+	for conf in $(devctl_image_path $dir)/*.conf; do
+		f=$(devctl_image_path $dir/$(basename "$conf"))
+		if [ -f "$f" ]; then
+			line=$(grep -x 'DirectoryMode=.*' "$f" | tail -n 1 || true)
+			if [ -n "$line" ]; then
+				mode=$line
+			fi
+		fi
+	done
 	if [ -n "$mode" ]; then
 		bbplain "devctl-image-checks: root.mount.d: $mode"
 	else
@@ -353,14 +439,14 @@ devctl_check_root_overlay_mode() {
 # nothing waits for it: no unit, .network file or drop-in may name it.
 devctl_check_network() {
 	for f in ${sysconfdir}/systemd/network/10-ethernet.network ${sysconfdir}/systemd/network/25-wireless.network; do
-		if [ -f "${IMAGE_ROOTFS}$f" ]; then
+		if [ -f "$(devctl_image_path $f)" ]; then
 			bbplain "devctl-image-checks: $f: present"
 		else
 			bbplain "devctl-image-checks: $f: missing"
 			devctl_check_failed "$f is missing"
 		fi
 	done
-	conf=${IMAGE_ROOTFS}${sysconfdir}/wpa_supplicant/wpa_supplicant-wlan0.conf
+	conf=$(devctl_image_path_nofollow ${sysconfdir}/wpa_supplicant/wpa_supplicant-wlan0.conf)
 	if [ -f "$conf" ] && [ ! -L "$conf" ]; then
 		mode=$(stat -c %a "$conf")
 		bbplain "devctl-image-checks: wpa_supplicant-wlan0.conf: regular file, mode $mode"
@@ -378,7 +464,7 @@ devctl_check_network() {
 	for tool in wpa_supplicant iw; do
 		devctl_check_tool $tool
 	done
-	named=$(grep -rIl 'wlan1' ${IMAGE_ROOTFS}${sysconfdir}/systemd ${IMAGE_ROOTFS}${nonarch_libdir}/systemd/network ${IMAGE_ROOTFS}${nonarch_libdir}/systemd/system ${IMAGE_ROOTFS}${nonarch_libdir}/systemd/system.conf.d 2>/dev/null || true)
+	named=$(grep -rIl 'wlan1' $(devctl_image_path ${sysconfdir}/systemd) $(devctl_image_path ${nonarch_libdir}/systemd/network) $(devctl_image_path ${nonarch_libdir}/systemd/system) $(devctl_image_path ${nonarch_libdir}/systemd/system.conf.d) 2>/dev/null || true)
 	if [ -n "$named" ]; then
 		bbplain "devctl-image-checks: files naming wlan1: $(echo $named)"
 		devctl_check_failed "wlan1 is named in $(echo $named): only wlan0 is configured and nothing may wait for wlan1"
@@ -392,17 +478,16 @@ devctl_check_network() {
 # unit file exists in the image (${systemd_system_unitdir}; for an instance
 # such as wpa_supplicant@wlan0.service, the template wpa_supplicant@.service).
 # A link without a unit file, or a link that leads to another name, does not
-# count. The link target is only read, never followed: an absolute target
-# would be resolved on the build host.
+# count. The link target is only read, never followed.
 devctl_check_enabled() {
 	unitfile=$(echo "$1" | sed 's/@[^.]*\./@./')
-	if [ ! -f "${IMAGE_ROOTFS}${systemd_system_unitdir}/$unitfile" ] && [ ! -f "${IMAGE_ROOTFS}${sysconfdir}/systemd/system/$unitfile" ]; then
+	if [ ! -f "$(devctl_image_path ${systemd_system_unitdir}/$unitfile)" ] && [ ! -f "$(devctl_image_path ${sysconfdir}/systemd/system/$unitfile)" ]; then
 		bbplain "devctl-image-checks: $1: unit file $unitfile missing"
 		devctl_check_failed "$1: the unit file $unitfile is not in ${systemd_system_unitdir}"
 		return 0
 	fi
 	links=""
-	for l in $(find ${IMAGE_ROOTFS}${sysconfdir}/systemd/system -name "$1" -type l 2>/dev/null || true); do
+	for l in $(find $(devctl_image_path ${sysconfdir}/systemd/system) -name "$1" -type l 2>/dev/null || true); do
 		if [ "$(basename "$(readlink "$l")")" = "$unitfile" ]; then
 			links="$links $(basename "$(dirname "$l")")"
 		fi
@@ -416,15 +501,21 @@ devctl_check_enabled() {
 }
 
 # devctl_check_tool <name>: a program of that name is in the image's command
-# directories (/bin and /sbin are links to them in this usrmerge image), as a
-# file (a package) or as a link (a BusyBox applet is a link to busybox: the
-# link is only looked for, not followed, because a link with an absolute
-# target would be resolved on the build host).
+# directories (/bin and /sbin are links to them in this usrmerge image) and
+# leads, inside the image, to an executable file: a file of a package, or the
+# program a link leads to (a BusyBox applet such as /usr/bin/awk is a link to
+# /usr/bin/busybox.nosuid; util-linux's and kmod's programs are links to the
+# alternative chosen).
 devctl_check_tool() {
 	found=""
 	for dir in ${bindir} ${sbindir}; do
-		if [ -e "${IMAGE_ROOTFS}$dir/$1" ] || [ -L "${IMAGE_ROOTFS}$dir/$1" ]; then
-			found="$found $dir/$1"
+		p=$(devctl_image_path $dir/$1)
+		if [ -f "$p" ] && [ -x "$p" ]; then
+			if [ -L "$(devctl_image_path_nofollow $dir/$1)" ]; then
+				found="$found $dir/$1 (-> $(devctl_image_name "$p"))"
+			else
+				found="$found $dir/$1"
+			fi
 		fi
 	done
 	if [ -n "$found" ]; then
@@ -444,7 +535,7 @@ devctl_check_tool() {
 # network-pre.target), and has no default dependencies, which would put it
 # after sysinit.target.
 devctl_check_hostname() {
-	hn=${IMAGE_ROOTFS}${sysconfdir}/hostname
+	hn=$(devctl_image_path_nofollow ${sysconfdir}/hostname)
 	if [ -e "$hn" ] || [ -L "$hn" ]; then
 		bbplain "devctl-image-checks: ${sysconfdir}/hostname: present ($(if [ -L "$hn" ]; then echo "symbolic link to $(readlink "$hn")"; else echo "$(cat "$hn" 2>/dev/null || true)"; fi))"
 		devctl_check_failed "${sysconfdir}/hostname is in the image: the device would never get its MAC-derived name (hostname = \"\" in base-files_%.bbappend)"
@@ -452,7 +543,8 @@ devctl_check_hostname() {
 		bbplain "devctl-image-checks: ${sysconfdir}/hostname: absent"
 	fi
 	script=${libexecdir}/devctl-mdns/set-hostname
-	if [ -f "${IMAGE_ROOTFS}$script" ] && [ -x "${IMAGE_ROOTFS}$script" ]; then
+	p=$(devctl_image_path $script)
+	if [ -f "$p" ] && [ -x "$p" ]; then
 		bbplain "devctl-image-checks: $script: executable file"
 	else
 		bbplain "devctl-image-checks: $script: missing or not executable"
@@ -461,7 +553,7 @@ devctl_check_hostname() {
 	for tool in hostname tr cat; do
 		devctl_check_tool $tool
 	done
-	unit=${IMAGE_ROOTFS}${systemd_system_unitdir}/devctl-mdns-hostname.service
+	unit=$(devctl_image_path ${systemd_system_unitdir}/devctl-mdns-hostname.service)
 	if [ -f "$unit" ]; then
 		bbplain "devctl-image-checks: devctl-mdns-hostname.service: $(grep -E '^(DefaultDependencies|After|Before|Wants|ExecStart)=' "$unit" | tr '\n' ';')"
 		for pattern in '^DefaultDependencies=no$' '^Before=(.* )?network-pre\.target( |$)' '^Before=(.* )?systemd-networkd\.service( |$)' '^Before=(.* )?avahi-daemon\.service( |$)' '^Wants=network-pre\.target$'; do
@@ -485,7 +577,7 @@ devctl_check_hostname() {
 # service must be among them. xmllint comes from libxml2-native in the image
 # recipe's DEPENDS.
 devctl_check_avahi() {
-	unit=${IMAGE_ROOTFS}${systemd_system_unitdir}/avahi-daemon.service
+	unit=$(devctl_image_path ${systemd_system_unitdir}/avahi-daemon.service)
 	if [ -f "$unit" ]; then
 		bbplain "devctl-image-checks: avahi-daemon.service: $(grep -E '^(After|Before|Wants|Requires)=' "$unit" | tr '\n' ';')"
 	else
@@ -493,8 +585,8 @@ devctl_check_avahi() {
 		devctl_check_failed "${systemd_system_unitdir}/avahi-daemon.service is missing"
 	fi
 	devctl_check_enabled avahi-daemon.service
-	dtd=${IMAGE_ROOTFS}${datadir}/avahi/avahi-service.dtd
-	svc=${IMAGE_ROOTFS}${sysconfdir}/avahi/services
+	dtd=$(devctl_image_path ${datadir}/avahi/avahi-service.dtd)
+	svc=$(devctl_image_path ${sysconfdir}/avahi/services)
 	if [ ! -f "$dtd" ]; then
 		bbplain "devctl-image-checks: avahi-service.dtd: missing"
 		devctl_check_failed "${datadir}/avahi/avahi-service.dtd is missing"
@@ -504,7 +596,7 @@ devctl_check_avahi() {
 		devctl_check_failed "xmllint is not available (libxml2-native in the image recipe's DEPENDS): the Avahi service files cannot be validated"
 		return 0
 	fi
-	if [ ! -f "$svc/devctl-ssh.service" ]; then
+	if [ ! -f "$(devctl_image_path ${sysconfdir}/avahi/services/devctl-ssh.service)" ]; then
 		bbplain "devctl-image-checks: ${sysconfdir}/avahi/services/devctl-ssh.service: missing"
 		devctl_check_failed "${sysconfdir}/avahi/services/devctl-ssh.service (the SSH advertisement) is missing"
 	fi
@@ -513,7 +605,8 @@ devctl_check_avahi() {
 		bbplain "devctl-image-checks: ${sysconfdir}/avahi/services also holds: $others"
 		devctl_check_failed "${sysconfdir}/avahi/services holds more than devctl-ssh.service ($others): only the SSH service is advertised"
 	fi
-	for f in "$svc"/*.service; do
+	for entry in "$svc"/*.service; do
+		f=$(devctl_image_path ${sysconfdir}/avahi/services/$(basename "$entry"))
 		[ -f "$f" ] || continue
 		if out=$(xmllint --noout --dtdvalid "$dtd" "$f" 2>&1); then
 			bbplain "devctl-image-checks: ${sysconfdir}/avahi/services/$(basename "$f"): valid against avahi-service.dtd"
@@ -537,7 +630,7 @@ devctl_check_one_mdns_responder() {
 	if [ "$zeroconf" != on ]; then
 		devctl_check_failed "the zeroconf distro feature is off: systemd-resolved would answer mDNS itself, next to Avahi"
 	fi
-	settings=$(grep -rIiE --include='*.network' --include='*.conf' --include='*.link' --include='*.netdev' '^[[:space:]]*(MulticastDNS|LLMNR)=' ${IMAGE_ROOTFS}${sysconfdir}/systemd ${IMAGE_ROOTFS}${nonarch_libdir}/systemd 2>/dev/null || true)
+	settings=$(grep -rIiE --include='*.network' --include='*.conf' --include='*.link' --include='*.netdev' '^[[:space:]]*(MulticastDNS|LLMNR)=' $(devctl_image_path ${sysconfdir}/systemd) $(devctl_image_path ${nonarch_libdir}/systemd) 2>/dev/null || true)
 	if [ -n "$settings" ]; then
 		bbplain "devctl-image-checks: MulticastDNS=/LLMNR= settings: $(echo "$settings" | sed "s#${IMAGE_ROOTFS}##" | tr '\n' ';')"
 		# systemd ships one such file, 80-wifi-adhoc.network: it matches only
@@ -568,8 +661,8 @@ devctl_check_one_mdns_responder() {
 # must be 50 percent and lz4. Every program the scripts and units call is
 # in the image, and swap is enabled through swap.target.
 devctl_check_zram() {
-	init=${IMAGE_ROOTFS}${libexecdir}/zram-swap-init
-	defaults=${IMAGE_ROOTFS}${sysconfdir}/default/zram
+	init=$(devctl_image_path ${libexecdir}/zram-swap-init)
+	defaults=$(devctl_image_path ${sysconfdir}/default/zram)
 	if [ -f "$init" ] && [ -x "$init" ]; then
 		bbplain "devctl-image-checks: ${libexecdir}/zram-swap-init: executable file"
 		for word in '\. /etc/default/zram' 'ZRAM_SIZE_PERCENT' 'ZRAM_ALGORITHM'; do
@@ -592,7 +685,7 @@ devctl_check_zram() {
 		devctl_check_failed "${sysconfdir}/default/zram is missing"
 	fi
 	for f in ${systemd_system_unitdir}/zram-swap.service ${systemd_system_unitdir}/dev-zram0.swap; do
-		if [ -f "${IMAGE_ROOTFS}$f" ]; then
+		if [ -f "$(devctl_image_path $f)" ]; then
 			bbplain "devctl-image-checks: $f: present"
 		else
 			bbplain "devctl-image-checks: $f: missing"
@@ -603,7 +696,7 @@ devctl_check_zram() {
 	for tool in zramctl mkswap swapon swapoff grep awk modprobe; do
 		devctl_check_tool $tool
 	done
-	modules=${IMAGE_ROOTFS}${nonarch_base_libdir}/modules
+	modules=$(devctl_image_path ${nonarch_base_libdir}/modules)
 	ko=$(find "$modules" -name 'zram.ko*' -printf '%P ' 2>/dev/null || true)
 	if [ -n "$ko" ]; then
 		bbplain "devctl-image-checks: zram.ko in ${nonarch_base_libdir}/modules: $ko"
@@ -619,9 +712,15 @@ devctl_check_zram() {
 # 16 s is the longest timeout the SoC's watchdog driver accepts
 # (drivers/watchdog/sunxi_wdt.c, WDT_MAX_TIMEOUT). Every assignment in the
 # configuration the image ships must say 16 (16s is the same), and at least
-# one must exist.
+# one must exist. Each file is read where it leads inside the image.
 devctl_check_watchdog() {
-	lines=$(grep -rIE --include='*.conf' '^[[:space:]]*RuntimeWatchdogSec=' ${IMAGE_ROOTFS}${nonarch_libdir}/systemd/system.conf.d ${IMAGE_ROOTFS}${sysconfdir}/systemd/system.conf.d ${IMAGE_ROOTFS}${sysconfdir}/systemd/system.conf 2>/dev/null || true)
+	files=$(devctl_image_path ${sysconfdir}/systemd/system.conf)
+	for dir in ${nonarch_libdir}/systemd/system.conf.d ${sysconfdir}/systemd/system.conf.d; do
+		for conf in $(devctl_image_path $dir)/*.conf; do
+			files="$files $(devctl_image_path $dir/$(basename "$conf"))"
+		done
+	done
+	lines=$(grep -IHE '^[[:space:]]*RuntimeWatchdogSec=' $files 2>/dev/null || true)
 	if [ -z "$lines" ]; then
 		bbplain "devctl-image-checks: RuntimeWatchdogSec: not set"
 		devctl_check_failed "RuntimeWatchdogSec= is not set in any system.conf drop-in: the hardware watchdog would not be armed"
@@ -634,11 +733,96 @@ devctl_check_watchdog() {
 	fi
 }
 
+# Updates (spec 8.3; recipes-support/devctl-update): SWUpdate is installed as
+# a program, not a service: no unit of it is enabled, and no preset would
+# enable one when systemd applies presets on the first boot. The public key it
+# checks an update file's signature with, and the file it matches the update
+# file's board and hardware-compatibility against, are regular files in the
+# read-only root (outside the /etc overlay, so nothing on /data replaces
+# them). The key must be a public key that openssl reads (openssl-native is
+# in the image recipe's DEPENDS); only its first line and size are printed.
+devctl_check_update() {
+	key=$(devctl_image_path_nofollow ${datadir}/devctl/swupdate-public.pem)
+	if [ -f "$key" ] && [ ! -L "$key" ]; then
+		first=$(head -n 1 "$key")
+		bbplain "devctl-image-checks: ${datadir}/devctl/swupdate-public.pem: regular file, $(stat -c %s "$key") bytes, first line $first"
+		if [ "$first" != "-----BEGIN PUBLIC KEY-----" ]; then
+			devctl_check_failed "${datadir}/devctl/swupdate-public.pem does not start with -----BEGIN PUBLIC KEY-----: SWUpdate reads only a PEM public key"
+		elif ! command -v openssl >/dev/null 2>&1; then
+			devctl_check_failed "openssl is not available (openssl-native in the image recipe's DEPENDS): the public key cannot be checked"
+		elif info=$(openssl pkey -pubin -in "$key" -noout -text 2>&1); then
+			bbplain "devctl-image-checks: ${datadir}/devctl/swupdate-public.pem: openssl reads a public key: $(echo "$info" | head -n 1)"
+		else
+			devctl_check_failed "${datadir}/devctl/swupdate-public.pem is not a public key openssl can read: $(echo "$info" | head -n 1)"
+		fi
+	else
+		bbplain "devctl-image-checks: ${datadir}/devctl/swupdate-public.pem: missing or not a regular file"
+		devctl_check_failed "${datadir}/devctl/swupdate-public.pem is missing or not a regular file: SWUpdate could not check an update file's signature"
+	fi
+	hw=$(devctl_image_path_nofollow ${datadir}/devctl/hwrevision)
+	if [ -f "$hw" ] && [ ! -L "$hw" ]; then
+		content=$(cat "$hw")
+		lines=$(grep -c '' "$hw" || true)
+		bbplain "devctl-image-checks: ${datadir}/devctl/hwrevision: $lines line(s): $content"
+		if [ "$content" != "${DEVCTL_HW_NAME} ${DEVCTL_HW_REVISION}" ] || [ "$lines" != 1 ]; then
+			devctl_check_failed "${datadir}/devctl/hwrevision is not the one line '${DEVCTL_HW_NAME} ${DEVCTL_HW_REVISION}': SWUpdate would refuse update files made for this board"
+		fi
+	else
+		bbplain "devctl-image-checks: ${datadir}/devctl/hwrevision: missing or not a regular file"
+		devctl_check_failed "${datadir}/devctl/hwrevision is missing or not a regular file"
+	fi
+	devctl_check_tool swupdate
+	units=$(find $(devctl_image_path ${sysconfdir}/systemd/system) -name 'swupdate*' -printf '%P ' 2>/dev/null || true)
+	if [ -n "$units" ]; then
+		bbplain "devctl-image-checks: SWUpdate units under ${sysconfdir}/systemd/system: $units"
+		devctl_check_failed "SWUpdate units are enabled ($units under ${sysconfdir}/systemd/system): SWUpdate must run only as the update command"
+	else
+		bbplain "devctl-image-checks: SWUpdate units under ${sysconfdir}/systemd/system: none"
+	fi
+	presets=""
+	for dir in ${systemd_unitdir}/system-preset ${sysconfdir}/systemd/system-preset; do
+		for preset in $(devctl_image_path $dir)/*.preset; do
+			f=$(devctl_image_path $dir/$(basename "$preset"))
+			if [ -f "$f" ]; then
+				presets="$presets$(grep -HE '^[[:space:]]*[^#].*swupdate' "$f" | sed "s#^${IMAGE_ROOTFS}##" | tr '\n' ';' || true)"
+			fi
+		done
+	done
+	bbplain "devctl-image-checks: preset lines naming swupdate: ${presets:-none}"
+	if echo "$presets" | tr ';' '\n' | grep -qE ':[[:space:]]*enable[[:space:]]'; then
+		devctl_check_failed "a preset enables an SWUpdate unit ($presets): systemd would enable it on the first boot"
+	fi
+}
+
+# No private key in the image (spec 8.3): no text file holds a PEM private-key
+# header (-----BEGIN PRIVATE KEY-----, -----BEGIN RSA PRIVATE KEY----- and the
+# like). Binary files are skipped (grep -I): programs such as Dropbear's key
+# converter hold these header lines as strings, and a key file is text. Links
+# are not followed (grep -r), so every file is read once, where it is. A file
+# that cannot be read fails the check: it could hold a key.
+devctl_check_no_private_key() {
+	errors=${T}/devctl-private-key-grep.err
+	found=$(grep -rIlE -e '-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----' ${IMAGE_ROOTFS} 2>"$errors" || true)
+	if [ -n "$found" ]; then
+		bbplain "devctl-image-checks: files with a PEM private-key header: $(echo "$found" | sed "s#^${IMAGE_ROOTFS}##" | tr '\n' ' ')"
+		devctl_check_failed "private key material in the image: $(echo "$found" | sed "s#^${IMAGE_ROOTFS}##" | tr '\n' ' ')"
+	else
+		bbplain "devctl-image-checks: files with a PEM private-key header: none"
+	fi
+	if [ -s "$errors" ]; then
+		bbplain "devctl-image-checks: grep could not read: $(sed "s#${IMAGE_ROOTFS}##g" "$errors" | tr '\n' ';')"
+		devctl_check_failed "files in the image could not be searched for private keys: $(sed "s#${IMAGE_ROOTFS}##g" "$errors" | tr '\n' ';')"
+	fi
+	rm -f "$errors"
+}
+
 # --- The image file -------------------------------------------------------------
 
 # U-Boot's SquashFS reader and the kernel (CONFIG_SQUASHFS_ZLIB=y, asserted in
 # recipes-kernel/linux/linux-mainline_%.bbappend) both read gzip, which is
 # mksquashfs's default. An image compressed otherwise builds and cannot boot.
+# ${IMAGE_NAME} is the name IMAGE_CMD:squashfs writes; it already ends in
+# ${IMAGE_NAME_SUFFIX} (IMAGE_LINK_NAME, oe-core image-artifact-names.bbclass).
 devctl_image_file_checks() {
 	image=${IMGDEPLOYDIR}/${IMAGE_NAME}.squashfs
 	if [ ! -f "$image" ]; then

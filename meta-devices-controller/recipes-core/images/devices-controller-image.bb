@@ -46,9 +46,16 @@ IMAGE_INSTALL += "dropbear devctl-ssh-bootstrap"
 # The watchdog needs no package: systemd-conf carries its setting.
 IMAGE_INSTALL += "devctl-network devctl-mdns zram wpa-supplicant iw"
 
-# xmllint validates the Avahi service files (devctl_check_avahi in
+# Updates (spec 8.3): SWUpdate as a program, with the public key it checks an
+# update file's signature with and the board's hardware revision
+# (recipes-support/devctl-update; the update file is
+# recipes-core/images/devices-controller-update.bb).
+IMAGE_INSTALL += "devctl-update"
+
+# xmllint validates the Avahi service files, openssl reads SWUpdate's public
+# key (devctl_check_avahi, devctl_check_update in
 # classes/devctl-image-checks.bbclass).
-DEPENDS += "libxml2-native"
+DEPENDS += "libxml2-native openssl-native"
 
 # The root file system is read-only: the mount point must be in the image.
 devctl_create_data_mountpoint() {

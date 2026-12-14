@@ -1,0 +1,26 @@
+CONFIG_HW_COMPATIBILITY=y
+CONFIG_HW_COMPATIBILITY_FILE="/usr/share/devctl/hwrevision"
+CONFIG_SW_VERSIONS_FILE="/etc/sw-versions"
+CONFIG_UBOOT=y
+CONFIG_UBOOT_FWENV="/etc/fw_env.config"
+CONFIG_UBOOT_DEFAULTENV="/etc/u-boot-initial-env"
+CONFIG_SSL_IMPL_OPENSSL=y
+CONFIG_HASH_VERIFY=y
+CONFIG_SIGNED_IMAGES=y
+CONFIG_SIGALG_RAWRSA=y
+CONFIG_GUNZIP=y
+CONFIG_LIBCONFIG=y
+CONFIG_RAW=y
+# The handler for sw-description's bootenv section, written to U-Boot's
+# environment: without it SWUpdate refuses the update file.
+CONFIG_BOOTLOADERHANDLER=y
+CONFIG_BOOTLOADER_DEFAULT_UBOOT=y
+# Off although their Kconfig default is y: flash (MTD), Lua, and a second
+# signature check (CMS) next to RSA PKCS#1 v1.5.
+# CONFIG_MTD is not set
+# CONFIG_LUA is not set
+# CONFIG_SIGALG_CMS is not set
+# Off by default; stated here as the design excludes them.
+# CONFIG_WEBSERVER is not set
+# CONFIG_DOWNLOAD is not set
+# CONFIG_SURICATTA is not set
