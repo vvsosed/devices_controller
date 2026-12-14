@@ -218,6 +218,12 @@ config that already exist for this exact board.
 Slot size was set by the owner at 3 GiB each. That leaves roughly 23 GiB for
 `data` on this SSD.
 
+The first partition starts at 1 MiB and each next one where the one before it
+ends, so every partition starts on a 1 MiB boundary. U-Boot's `gpt write`
+otherwise starts the first partition at block 34, the first free block, which
+is 1 KiB past a 4 KiB boundary: each 4 KiB block of the ext4 filesystem on
+`data` would then lie across two 4 KiB units of the SSD.
+
 Partitions are always found **by GPT name or partition UUID**, never by device
 node. The design assumes exactly one provisioned disk is attached.
 

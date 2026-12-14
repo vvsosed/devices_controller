@@ -434,7 +434,10 @@ printenv devctl_slot upgrade_available bootcount
 
 **Must see.** `part list` shows three partitions, `"rootfs_a"`,
 `"rootfs_b"` and `"data"`; for the first two, End LBA minus Start LBA is
-`0x5fffff` (3 GiB). Both `sqfsls` list `fitImage`. `printenv` shows
+`0x5fffff` (3 GiB). Their Start LBA values are `0x00000800`, `0x00600800`
+and `0x00c00800`: each partition starts on a 1 MiB boundary. (`0x00000022`
+for the first one means U-Boot is older than the build under test, or its
+saved environment is: repeat 2.1.) Both `sqfsls` list `fitImage`. `printenv` shows
 `devctl_slot=A`, `upgrade_available=0`, `bootcount=0`. Copy the three `guid:`
 lines of `part list` into the result: a new partition table gets new ones.
 

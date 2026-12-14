@@ -414,7 +414,7 @@ git commit -m "feat: U-Boot for SPI boot with A/B boot logic and header USB port
 
 | Name | Kind | Contract |
 |---|---|---|
-| `devctl_gpt` | variable | `name=rootfs_a,size=3GiB;name=rootfs_b,size=3GiB;name=data,size=-` |
+| `devctl_gpt` | variable | `name=rootfs_a,start=1MiB,size=3GiB;name=rootfs_b,size=3GiB;name=data,size=-` (the `start` puts every partition on a 1 MiB boundary) |
 | `devctl_image` | variable | `devices-controller-image-orange-pi-zero-plus.squashfs` (file name for the network route) |
 | `devctl_prov_check` | command | starts USB; succeeds only if `usb dev 0` succeeds and `usb dev 1` fails (exactly one USB storage device) |
 | `devctl_prov_confirm` | command | `askenv` for the word `ERASE`; fails on anything else |

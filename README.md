@@ -160,6 +160,9 @@ SSD (GPT):
 | 2 | `rootfs_b` | 3 GiB | SquashFS, slot B, read-only |
 | 3 | `data` | rest of the disk | ext4, persistent |
 
+The first partition starts at 1 MiB, so each of the three starts on a 1 MiB
+boundary.
+
 Partitions are found by GPT name or partition UUID, never by device node. On
 the SSD, `/data` holds the upper layers of the writable `/etc` and `/root`
 overlays, the SSH host keys and the claimed key, the hostname, and the

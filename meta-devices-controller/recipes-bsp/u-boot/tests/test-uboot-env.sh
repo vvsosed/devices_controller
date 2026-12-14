@@ -191,7 +191,7 @@ for name in stdin stdout stderr; do
 	check "$name is serial" "serial" "$(value_of "$name")"
 done
 check "devctl_gpt is the SSD layout" \
-	"name=rootfs_a,size=3GiB;name=rootfs_b,size=3GiB;name=data,size=-" "$(value_of devctl_gpt)"
+	"name=rootfs_a,start=1MiB,size=3GiB;name=rootfs_b,size=3GiB;name=data,size=-" "$(value_of devctl_gpt)"
 check "devctl_image is the SquashFS file name" \
 	"devices-controller-image-orange-pi-zero-plus.squashfs" "$(value_of devctl_image)"
 check "devctl_zero_addr is 0x40000000" "0x40000000" "$(value_of devctl_zero_addr)"

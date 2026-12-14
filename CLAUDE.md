@@ -40,7 +40,8 @@ Without the two variables the downloads and the cache land inside `build/` and
   `devices-controller-update-orange-pi-zero-plus.swu`.
 - SPI NOR (2 MB): U-Boot image at `0x000000`, at most 1.5 MiB (1572864 bytes);
   environment at `0x180000`, redundant copy at `0x190000`, size `0x4000`,
-  sector `0x1000`. SSD GPT: `rootfs_a` 3 GiB, `rootfs_b` 3 GiB, `data` the rest.
+  sector `0x1000`. SSD GPT: `rootfs_a` 3 GiB, `rootfs_b` 3 GiB, `data` the rest;
+  the first starts at 1 MiB, so every partition is on a 1 MiB boundary.
 - U-Boot environment variables: `devctl_slot` (`A`/`B`), `upgrade_available`,
   `bootcount`, `bootlimit=3`. Kernel argument: `devctl.slot=A` or `devctl.slot=B`.
 - Never a fixed disk node (`/dev/sdX`): find partitions by GPT name or

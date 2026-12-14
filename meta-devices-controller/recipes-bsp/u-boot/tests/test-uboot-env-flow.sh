@@ -119,6 +119,20 @@ strtol0() {
 	echo "$_sign$_v"
 }
 
+ustrtoull() {
+	# lib/strto.c ustrtoull(): a number as strtol0 reads it, then an optional
+	# k, m or g (either case) for 1024, 1024^2 or 1024^3; "iB" may follow.
+	# Prints the value in decimal.
+	_u_num=${1%%[kKmMgG]*}
+	_u_val=$(strtol0 "$_u_num")
+	case ${1#"$_u_num"} in
+		[gG]*) _u_val=$((_u_val * 1024 * 1024 * 1024)) ;;
+		[mM]*) _u_val=$((_u_val * 1024 * 1024)) ;;
+		[kK]*) _u_val=$((_u_val * 1024)) ;;
+	esac
+	echo "$_u_val"
+}
+
 mem_put() { eval "MEM_$1=\$2"; }              # mem_put <address> <32-bit value>, decimal
 mem_get() { eval "echo \"\${MEM_$1:-0}\""; }  # mem_get <address>
 
@@ -191,8 +205,9 @@ load_default_env() {
 
 # --- The disks ---------------------------------------------------------------
 # STUB_USB_DISKS USB storage devices; DISK_PARTS_<n> lists the GPT names on
-# device <n> in partition order (empty: no partition table). Partitions 1, 2
-# and 3 start at blocks 0x800, 0x600800 and 0xc00800.
+# device <n> in partition order (empty: no partition table). DISK_STARTS_<n>
+# lists their start blocks in the same order; "gpt write" sets both, so the
+# model knows the starts only of a table it wrote itself.
 
 disk_ok() {
 	[ -n "$USB_STARTED" ] && [ "$1" -lt "$STUB_USB_DISKS" ]
@@ -229,11 +244,19 @@ part_name() {
 }
 
 part_start() {
-	case $1 in
-		1) echo 800 ;;
-		2) echo 600800 ;;
-		*) echo c00800 ;;
-	esac
+	# part_start <device> <number>: the start block of partition <number>, in
+	# hex without 0x
+	_i=0
+	eval "_starts=\${DISK_STARTS_$1-}"
+	# shellcheck disable=SC2154 # _starts is set by the eval above
+	for _s in $_starts; do
+		_i=$((_i + 1))
+		if [ "$_i" -eq "$2" ]; then
+			printf '%x\n' "$_s"
+			return 0
+		fi
+	done
+	model_error "part start: no start block known for partition $2 of device $1"
 }
 
 put_bytes() {
@@ -508,7 +531,7 @@ _stub_part() {
 			if [ "$1" = number ]; then
 				setenv "$5" "0x$_k"
 			else
-				setenv "$5" "$(part_start "$_k")"
+				setenv "$5" "$(part_start "$_dev" "$_k")"
 			fi
 			;;
 		uuid)
@@ -524,6 +547,11 @@ _stub_part() {
 
 # cmd/gpt.c do_gpt(), gpt_default(): "gpt write <if> <dev> <list>" writes the
 # table and re-reads it (part_init), so the new partitions are found at once.
+# cmd/gpt.c set_gpt_info(), disk/part_efi.c gpt_fill_pte(): start and size are
+# read by ustrtoull() and divided by the block size (512); "size=-" is the
+# rest of the disk. A partition without "start=" begins where the one before
+# it ends, and the first one at the first usable block: 34, after the header
+# and the 128 table entries.
 _stub_gpt() {
 	log_call "gpt $*" || return 1
 	if [ "$1" != write ] || [ "$2" != usb ] || [ $# -ne 4 ]; then
@@ -533,15 +561,32 @@ _stub_gpt() {
 	_dev=$(dectoul "$3")
 	disk_ok "$_dev" || return 1
 	_names=
+	_starts=
+	_next=34
 	_rest="$4;"
 	while [ -n "$_rest" ]; do
 		_entry=${_rest%%;*}
 		_rest=${_rest#*;}
-		case $_entry in
-			*name=*) _nm=${_entry#*name=}; _names="$_names ${_nm%%,*}" ;;
-		esac
+		case $_entry in *name=*) ;; *) continue ;; esac
+		_nm=${_entry#*name=}
+		_st=0
+		_sz=0
+		_fields="$_entry,"
+		while [ -n "$_fields" ]; do
+			_field=${_fields%%,*}
+			_fields=${_fields#*,}
+			case $_field in
+				start=*) _st=$(($(ustrtoull "${_field#start=}") / 512)) ;;
+				size=-) ;;
+				size=*) _sz=$(($(ustrtoull "${_field#size=}") / 512)) ;;
+			esac
+		done
+		[ "$_st" -ne 0 ] || _st=$_next
+		_next=$((_st + _sz))
+		_names="$_names ${_nm%%,*}"
+		_starts="$_starts $_st"
 	done
-	eval "DISK_PARTS_$_dev=\$_names"
+	eval "DISK_PARTS_$_dev=\$_names; DISK_STARTS_$_dev=\$_starts"
 }
 
 # sqfsload usb <dev>:<part> <addr> <file>: reads the file out of a SquashFS
@@ -759,7 +804,7 @@ FIT=0x4B000000
 SQUASHFS_MAGIC=$((0x73717368))   # "hsqs"
 SWU_MAGIC=$((0x37303730))        # "0707", the start of a cpio archive
 EGON=$((0x4E4F4765))             # "eGON", at offset 4 of an Allwinner boot image
-GPT_LIST="name=rootfs_a,size=3GiB;name=rootfs_b,size=3GiB;name=data,size=-"
+GPT_LIST="name=rootfs_a,start=1MiB,size=3GiB;name=rootfs_b,size=3GiB;name=data,size=-"
 IMAGE_FILE=devices-controller-image-orange-pi-zero-plus.squashfs
 SERVER=192.0.2.10                # a documentation address (RFC 5737)
 ROUTER=192.0.2.1
@@ -783,7 +828,7 @@ lines() {
 	printf '%s\n' "$@"
 }
 
-# shellcheck disable=SC2034 # DISK_PARTS_<n> are read through eval
+# shellcheck disable=SC2034 # DISK_PARTS_<n>, DISK_STARTS_<n> are read through eval
 reset_scenario() {
 	ENV_SET=
 	STUB_USB_DISKS=1
@@ -791,6 +836,10 @@ reset_scenario() {
 	DISK_PARTS_1=
 	DISK_PARTS_2=
 	DISK_PARTS_3=
+	DISK_STARTS_0=
+	DISK_STARTS_1=
+	DISK_STARTS_2=
+	DISK_STARTS_3=
 	STUB_LOADABLE="0:rootfs_a 0:rootfs_b"
 	STUB_BOOTM_FAILS=
 	STUB_FAIL_AT=0
@@ -924,6 +973,14 @@ boot_is "a single quote in upgrade_available, slot B fails: A is booted, nothing
 check "a single quote in upgrade_available: hush could not parse a command" "yes" "$(shows 'syntax error')"
 
 # --- Provisioning ------------------------------------------------------------
+unaligned_writes() {
+	# the start blocks of the "usb write" calls that are not on a 1 MiB
+	# boundary (0x800 blocks of 512 bytes)
+	calls 'usb write' | while read -r _cmd _sub _addr _blk _more; do
+		[ $((0x$_blk % 0x800)) -eq 0 ] || printf '%s ' "$_blk"
+	done | sed 's/ $//'
+}
+
 SSD_WRITES=$(lines \
 	"gpt write usb 0 $GPT_LIST" \
 	"usb write $IMG 800 14000 dev=0 data=image" \
@@ -942,6 +999,8 @@ check "provision_ssd: one USB disk checked, ERASE asked, file received, then wri
 	"$(in_order_calls 'usb reset' 'usb dev 0' 'usb dev 1' askenv "loady $IMG 1500000" 'gpt write')"
 check "provision_ssd: GPT, image to rootfs_a and rootfs_b, 16 MiB of zeros to data, save" \
 	"$SSD_WRITES" "$(writes)"
+check "provision_ssd: rootfs_a, rootfs_b and data each start on a 1 MiB boundary" \
+	"" "$(unaligned_writes)"
 cp "$LOG" "$WORK/provision_ssd.log"
 
 reset_scenario
