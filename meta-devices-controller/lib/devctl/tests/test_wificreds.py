@@ -70,6 +70,26 @@ class RenderTest(unittest.TestCase):
             with self.subTest(length=len(psk)):
                 self.assertEqual(render("@WIFI_PSK@", {**OK, "WIFI_PSK": psk}), psk)
 
+    def test_psk_limit_is_bytes_not_characters(self):
+        two_byte = "\u00e9"
+        for count, accepted in ((4, True), (21, True), (32, False)):
+            with self.subTest(chars=count):
+                psk = two_byte * count
+                if accepted:
+                    self.assertEqual(render("@WIFI_PSK@", {**OK, "WIFI_PSK": psk}), psk)
+                else:
+                    with self.assertRaisesRegex(ValueError, "WIFI_PSK"):
+                        render("@WIFI_PSK@", {**OK, "WIFI_PSK": psk})
+
+    def test_rejects_control_characters(self):
+        for field in ("WIFI_SSID", "WIFI_PSK"):
+            for ch in ("\x00", "\t", "\x1f", "\x7f"):
+                with self.subTest(field=field, ch=repr(ch)):
+                    value = "abcd" + ch + "efgh"
+                    with self.assertRaisesRegex(ValueError, field) as ctx:
+                        render(TEMPLATE, {**OK, field: value})
+                    self.assertNotIn("abcd", str(ctx.exception))
+
     def test_64_hex_digits_psk_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "WIFI_PSK"):
             render("@WIFI_PSK@", {**OK, "WIFI_PSK": "0123456789abcdef" * 4})

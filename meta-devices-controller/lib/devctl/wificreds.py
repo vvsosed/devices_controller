@@ -37,8 +37,8 @@ def parse(text):
 def _check_quotable(field, value):
     if '"' in value:
         raise ValueError("%s must not contain a double quote" % field)
-    if "\n" in value or "\r" in value:
-        raise ValueError("%s must not contain a line break" % field)
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in value):
+        raise ValueError("%s must not contain a control character (line break, tab, NUL, DEL, ...)" % field)
 
 
 def render(template, creds):
@@ -58,9 +58,10 @@ def render(template, creds):
     if len(ssid.encode("utf-8")) > 32:
         raise ValueError("WIFI_SSID is longer than 32 bytes in UTF-8")
 
-    if not 8 <= len(psk) <= 63:
-        raise ValueError("WIFI_PSK must be 8 to 63 characters long (%d given)" % len(psk))
     _check_quotable("WIFI_PSK", psk)
+    size = len(psk.encode("utf-8"))
+    if not 8 <= size <= 63:
+        raise ValueError("WIFI_PSK must be 8 to 63 bytes in UTF-8 (%d given)" % size)
 
     if country != "00" and not _COUNTRY.fullmatch(country):
         raise ValueError("WIFI_COUNTRY must be 00 or two upper-case letters")
