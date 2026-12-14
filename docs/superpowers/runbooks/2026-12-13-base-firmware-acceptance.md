@@ -19,6 +19,20 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 | 3 | Ethernet, Wi-Fi, SSH claim, the `.local` name, zram, the watchdog | 3 |
 | 4 | Updates: install into the other slot, trial and confirmation, refusals, rollback, power loss | 4 |
 
+**Results header** (filled in by the owner; the steps below have the details)
+
+| | |
+|---|---|
+| Date of the run | |
+| Board (marking, revision; SoC from 0.1) | |
+| Build commit | |
+| U-Boot size (bytes) and sha256 | |
+| Image size (bytes), `.squashfs` | |
+| Update file sha256 (stage 4) | |
+| Transfer time over the serial line (2.2), speed used | |
+| Speed shown by TFTP (2.3) | |
+| Gates passed (1, 2, 3, 4) | |
+
 ---
 
 ## Before you start

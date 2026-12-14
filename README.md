@@ -1,0 +1,367 @@
+# Devices Controller: base firmware
+
+Yocto firmware for an Orange Pi Zero Plus (Allwinner H5, 512 MB RAM, 2 MB SPI
+NOR flash) fitted to the Orange Pi Zero NAS expansion board, with an mSATA SSD
+that the SoC sees as a USB mass-storage device.
+
+- U-Boot lives in the SPI flash. There is no SD card in normal use.
+- The SSD holds two read-only SquashFS system slots (A and B) and one
+  persistent `data` partition.
+- Updates are SWUpdate files (`.swu`), signed, installed into the slot that is
+  not running. U-Boot tries the new slot, and goes back to the old one if the
+  new one does not come up.
+- systemd is PID 1, userland is BusyBox, SSH is Dropbear, the `.local` name
+  comes from Avahi. This is a development posture: the root password is empty
+  until the device is claimed (see "First login").
+- Yocto 6.0 "Wrynose", kernel linux-mainline 6.18, U-Boot 2026.01, built with
+  kas in a container.
+
+This repository is the base only: no application is in the image yet. A
+sibling project (the template project, a vacuum-pump controller on another
+board) supplied the design pattern; nothing it does is assumed to work here.
+
+Design: `docs/superpowers/specs/2026-12-13-base-firmware-design.md`.
+Plan: `docs/superpowers/plans/2026-12-13-base-firmware.md`.
+Hardware acceptance runbook:
+`docs/superpowers/runbooks/2026-12-13-base-firmware-acceptance.md`.
+
+## Build status
+
+Every statement about the board here is one of two kinds: "the build checks
+this", or "not yet verified on hardware".
+
+**Checked by `make test` on the build host (no board needed):**
+
+- shell tests for the slot helper (`devctl-slot`), the data-partition
+  preparation (including the blank-versus-damaged decision), the pre-init, the
+  SSH claim, the hostname script, the update command (`devctl-update`), the
+  boot confirmation, and the U-Boot environment scripts (run under POSIX sh on
+  a model of U-Boot, which is not U-Boot: a pass does not prove the board
+  behaves the same);
+- Python unit tests for the Wi-Fi credential parser;
+- a layer lint (among other things: nothing under the signing-key directory is
+  tracked by git).
+
+**Checked by the build itself (the build fails if one is wrong):**
+
+- U-Boot fits in 1.5 MiB; the U-Boot and kernel configuration symbols the
+  design needs are present;
+- in the root file system: `/boot/fitImage` is a real file, not a link; the
+  pre-init is the first program the kernel starts; `/data` exists as an empty
+  mount point; the U-Boot environment tools have their flash layout and the
+  default environment; the Wi-Fi driver is built and set to load; Dropbear is
+  configured as an unclaimed device; the SquashFS is gzip-compressed;
+- the Wi-Fi credentials file (see below) is validated;
+- the update file is signed.
+
+**Verified on the board: nothing yet.** None of the runbook's stages has been
+run. A successful build proves nothing about the board. The owner runs the
+runbook (stages 0 to 4, four gates); its result fields are empty until then.
+A claim about the board in any other document needs a runbook result.
+
+## Prerequisites
+
+On the PC that builds:
+
+- Docker. Builds run only through `./scripts/kas-container` (vendored, kas
+  5.5); do not run bitbake on the host.
+
+On the PC at the bench (from the runbook, "Before you start"):
+
+- `sunxi-tools` for `sunxi-fel`. Use a recent build: older packaged versions
+  may not know the H5's SPI flash settings.
+- `picocom`, the serial terminal.
+- `lrzsz`, for Y-modem transfers (`sb`; some distributions name it `lsb` or
+  `lrzsz-sb`).
+- Stage 2 over the network: a TFTP server (the runbook uses `dnsmasq`).
+- Stage 3: an SSH client, and a way to resolve `.local` names (Avahi with
+  `nss-mdns`, systemd-resolved with mDNS on, or macOS/Windows built in).
+- A 3.3 V USB-serial adapter on the 3-pin UART header (115200 8N1), and a
+  micro-USB cable to the board (power and FEL).
+
+The first build takes one to several hours. Downloads and shared state go to
+`downloads/` and `sstate-cache/`, which `make clean` keeps.
+
+## Build
+
+```sh
+make test        # host tests and layer lint
+make dump        # fetch and parse the layers, print the resolved configuration
+make build       # generates the signing key if missing, runs make test, builds
+make clean       # removes build/ only
+```
+
+Without the `make` wrapper, the same build, one command:
+
+```sh
+DL_DIR=$PWD/downloads SSTATE_DIR=$PWD/sstate-cache ./scripts/kas-container shell kas/devices-controller.yml -c 'bitbake devices-controller-image devices-controller-update'
+```
+
+(`make build` runs `kas-container build`, which builds the two targets listed
+in `kas/devices-controller.yml`.) The two variables matter: without them the
+downloads and the build cache land inside `build/`.
+
+### Wi-Fi credentials
+
+Before building, create
+`meta-devices-controller/recipes-connectivity/devctl-network/files/wifi-credentials.env`
+from the `.example` next to it, and fill in `WIFI_SSID`, `WIFI_PSK` and
+`WIFI_COUNTRY`. The file is git-ignored and never leaves your machine.
+
+The build stops, naming the field, when the name is longer than 32 bytes, when
+the password is shorter than 8 or longer than 63 bytes, or when either holds a
+double quote or a control character. Spaces around a value are stripped; a
+line that starts with `export` is not read. Without the file the image gets a
+placeholder configuration and the build prints a warning.
+
+### Signing key
+
+`make build` creates a development signing key once
+(`scripts/gen-dev-keys.sh`) under `meta-devices-controller/files/keys/`. The
+directory is git-ignored; the private key never leaves the build machine. The
+image carries the public key. An image built with a new key rejects update
+files signed with the old one.
+
+## Outputs
+
+In `build/tmp/deploy/images/orange-pi-zero-plus/`:
+
+| File | What it is |
+|---|---|
+| `u-boot-sunxi-with-spl.bin` | SPL, Trusted Firmware and U-Boot, with U-Boot's built-in environment. Goes into the SPI flash. At most 1.5 MiB (1572864 bytes). |
+| `devices-controller-image-orange-pi-zero-plus.squashfs` | The root file system, gzip SquashFS, including `/boot/fitImage` (kernel and device tree). Provisioning writes it into both slots. |
+| `devices-controller-update-orange-pi-zero-plus.swu` | The signed SWUpdate file: the same SquashFS and a description for both slots. Installs into the slot that is not running. |
+
+The deploy names are links: copy with `cp -L`.
+
+## Storage map
+
+SPI NOR flash (2 MB):
+
+| Offset | Size | Contents |
+|---|---|---|
+| `0x000000` | 1.5 MiB | SPL + Trusted Firmware + U-Boot (`u-boot-sunxi-with-spl.bin`) |
+| `0x180000` | 16 KiB | U-Boot environment |
+| `0x190000` | 16 KiB | U-Boot environment, redundant copy |
+| rest | | unused |
+
+SSD (GPT):
+
+| # | GPT name | Size | Contents |
+|---|---|---|---|
+| 1 | `rootfs_a` | 3 GiB | SquashFS, slot A, read-only |
+| 2 | `rootfs_b` | 3 GiB | SquashFS, slot B, read-only |
+| 3 | `data` | rest of the disk | ext4, persistent |
+
+Partitions are found by GPT name or partition UUID, never by device node. On
+the SSD, `/data` holds the upper layers of the writable `/etc` and `/root`
+overlays, the SSH host keys and the claimed key, the hostname, and the
+update files you copy to the board. `/var/log` is in RAM. The environment
+variables U-Boot keeps in flash are `devctl_slot` (`A` or `B`),
+`upgrade_available`, `bootcount` and `bootlimit` (3). A normal boot writes
+nothing to the flash (not yet verified on hardware: runbook 4.1).
+
+## Flashing U-Boot
+
+The flash starts empty or holds an earlier U-Boot. The runbook has the full
+steps and what each must show; this is the outline.
+
+1. Confirm the SoC first (runbook stage 0): put the board in FEL mode (with
+   nothing in the SPI flash and no SD card it enters FEL by itself; otherwise
+   boot an SD card carrying sunxi-tools' `fel-sdboot.sunxi`, runbook 0.1), then
+
+   ```sh
+   sunxi-fel version
+   ```
+
+   It must name the SoC as `H5`. If it says anything else, stop: the design is
+   for another board.
+
+2. Write U-Boot into the flash over FEL (runbook 1.1):
+
+   ```sh
+   sunxi-fel -p spiflash-write 0 u-boot-sunxi-with-spl.bin; echo "exit=$?"
+   ```
+
+3. If that fails, runbook 1.1a starts U-Boot in RAM with
+   `sunxi-fel uboot u-boot-sunxi-with-spl.bin` and writes the flash from its
+   prompt with `run devctl_flash_uboot` (Y-modem at 1.5 Mbaud). That command
+   writes only if the file carries the Allwinner boot header and fits the
+   1.5 MiB area, and never touches the environment area.
+
+4. Remove the SD card, power-cycle, press a key at the countdown. U-Boot from
+   the flash shows `Trying to boot from sunxi SPI`, and on this first boot a
+   `bad CRC, using default environment` warning (runbook 1.2 to 1.6).
+
+Keep the SD card out of the slot during normal use: with both environment
+copies in the flash invalid, this U-Boot loads the environment from a card that
+carries a `uboot.env` file and then saves there.
+
+Once the SSD is provisioned, U-Boot itself can write a new U-Boot into the
+flash (`run devctl_flash_uboot`, runbook 2.5), and refuses a file that is not a
+U-Boot image (runbook 2.6).
+
+### Resetting the U-Boot environment after a U-Boot update
+
+U-Boot's built-in environment is
+`meta-devices-controller/recipes-bsp/u-boot/files/orange-pi-zero-plus/devctl-uboot.env`.
+After any change to it: reflash U-Boot to the SPI flash, then, at the U-Boot
+prompt:
+
+```
+env default -a
+saveenv
+saveenv
+```
+
+(Two `saveenv`: the two copies take turns, runbook 2.1.) This also sets the
+slot back to `A`. Two reasons:
+
+- an environment already saved in the flash shadows the new built-in scripts,
+  so the new U-Boot would go on running the old ones;
+- the image carries a copy of the defaults (`/etc/u-boot-initial-env`) that
+  SWUpdate and `fw_setenv` write to a blank or erased environment. An image
+  built from a changed environment file, on a board whose U-Boot was not
+  reflashed, can save an environment that does not match the U-Boot in the
+  flash.
+
+## Provisioning the SSD
+
+A blank SSD is provisioned once from the U-Boot prompt. U-Boot receives the
+root file system image, writes the partition table, the image into both slots,
+clears the start of `data`, and saves the environment. Linux formats `data` on
+the first boot, and only if it holds no recognisable filesystem. The SSD must
+be the only USB storage device attached, and U-Boot must be running from the
+SPI flash, not started over FEL. Stop at the prompt at every power-cycle:
+press a key at the 2-second countdown, or U-Boot boots from the SSD.
+
+Both routes erase the whole disk and ask you to type `ERASE` first
+(runbook 2.2 to 2.4).
+
+**Over the serial line** (runbook 2.2). picocom at 115200, as in the runbook:
+
+```sh
+picocom -b 115200 --send-cmd 'sb -vv' /dev/ttyUSB0
+```
+
+At the U-Boot prompt:
+
+```
+run provision_ssd
+```
+
+and follow the prompts: switch picocom to 1500000 baud when asked, send
+`devices-controller-image-orange-pi-zero-plus.squashfs` with `C-a C-s`, switch
+back to 115200. If the transfer fails at 1500000, nothing was written; set
+`setenv devctl_baud 115200` and run it again. Estimate, from runbook 2.2: at
+115200 baud the transfer runs at about 11 KB/s, roughly 1.5 minutes per MB of
+image. At 1500000 baud the runbook gives no estimate. No transfer has been
+timed on the board; the runbook has a field for it.
+
+**Over the network** (runbook 2.3). The PC serves the image by TFTP (the
+runbook's `dnsmasq` command line), the board gets an address by DHCP:
+
+```
+setenv serverip <pc-address>
+run provision_ssd_net
+```
+
+Wrong input writes nothing: a wrong confirmation word, a cancelled transfer, a
+file that is not a SquashFS image, or two USB drives (runbook 2.4; not yet
+verified on hardware).
+
+## First login and the SSH claim
+
+The board's name is `devices-controller-<id>.local`, where `<id>` is the last
+six hex digits of the on-SoC Ethernet address in lower case (runbook 3.1).
+Address and name come by DHCP and mDNS.
+
+The root password is empty until the device is claimed. The first SSH login:
+
+```sh
+ssh root@devices-controller-<id>.local
+```
+
+generates a key pair on the device, prints the private key once (copy it into
+a file right away and `chmod 600` it), installs the public key, and turns
+password login off. The claim is complete only when the line
+`Password login is now disabled for this device.` follows the key. If it does
+not appear, runbook 3.9 says how to read what the device reports. Logging in
+on the serial console does not claim.
+
+A lost key is recovered from the serial console: remove
+`/root/.ssh/authorized_keys` and the ` -s` in `DROPBEAR_EXTRA_ARGS` in
+`/etc/default/dropbear`, then log in again over SSH, which claims again with a
+new key (runbook 3.17).
+
+On a degraded boot (`/data` not mounted) SSH is refused and the serial console
+works (runbook 3.18, below).
+
+All of this is not yet verified on hardware (runbook stage 3).
+
+## Updating, and how rollback works
+
+Build the update file, then copy it to the board's `/data` first. The board
+has no SFTP server (Dropbear only), and OpenSSH's `scp` uses SFTP unless told
+otherwise, so `scp` needs the `-O` option (the old SCP protocol); runbook
+stage 4, "Before you start" step 6, has the exact command and a fallback
+through `ssh`. Then on the board, over SSH or the serial console, as root:
+
+```
+devctl-update /data/update.swu
+```
+
+The command checks the signature and the board name, installs into the slot
+that is not running (never the running one), and refuses while a previous
+update is still on trial. When the environment names the new slot it prints
+`Installed to slot X. Reboot to try it.` Every refusal prints one line that
+starts with `devctl-update:`, writes nothing, and exits with status 2. Reboot
+to try the new slot.
+
+On the trial boot, `devctl-confirm-boot.service` confirms the slot once the
+system is up (`multi-user.target` reached) and `/data` is mounted. Until then
+U-Boot counts every start. When the count passes `bootlimit` (3), or when the
+new slot cannot be loaded at all, U-Boot switches back to the old slot,
+clears the trial, and boots it. A degraded boot never confirms a trial, so an
+update that breaks `/data` rolls back by itself. U-Boot is never updated by an
+update file.
+
+Rollback, the refusals, the power cut and an erased environment are runbook
+stage 4 (4.1 to 4.13); none has been run on the board.
+
+## Recovery
+
+- **Degraded boot.** If `/data` cannot be mounted (after an automatic `e2fsck -p`
+  repair), the boot goes on without it: nothing persists, SSH is off, a trial
+  update is not confirmed, and the console says
+  `DEVCTL: /data is not available - DEGRADED BOOT ...`. A damaged filesystem is
+  never reformatted automatically. Repair it by hand from the serial console,
+  or re-provision.
+- **Serial console.** 115200 8N1 on the 3-pin UART header. The development
+  image has no root password: type `root` at the login prompt.
+- **Re-provision.** Provision the SSD again as above. Re-provisioning gives a
+  fresh, empty `data`, so the device is unclaimed afterwards (the PC will warn
+  about a changed host key: `ssh-keygen -R devices-controller-<id>.local`).
+- **U-Boot prompt.** Press a key at the countdown. If the slot that U-Boot
+  selected cannot be loaded, it tries the other one; if neither can, it stops
+  at the prompt.
+
+## Known limits
+
+- U-Boot assumes one provisioned disk. A second USB drive is meant not to
+  change which disk boots (runbook 2.14), but a second disk that was
+  provisioned too is not a supported setup.
+- There is no watchdog between U-Boot and systemd: a hang before systemd
+  starts is not reset by a watchdog. From systemd on, the SoC's watchdog is fed
+  by systemd; the longest period on this SoC is 16 s. The kernel restarts 10 s
+  after a panic.
+- Development keys and an empty root password until the device is claimed. The
+  signing key is generated on the build machine (`make keys`).
+- `/etc` changes live in one overlay on `/data`, shared by both slots. A file
+  changed on the device shadows the same file of a newer image.
+- SWUpdate does not ask the disk to flush its cache before it switches the
+  slot. A power cut right after an install can leave a damaged new slot, which
+  U-Boot's roll-back covers (runbook 4.10 checks the power cut during the
+  write).
+- Everything about the board's behaviour rests on the runbook, which has not
+  been run.
