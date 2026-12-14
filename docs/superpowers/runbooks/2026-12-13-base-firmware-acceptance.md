@@ -39,12 +39,18 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 **Host tools**
 
-- `sunxi-tools`, for `sunxi-fel`. Use a recent build: older packaged versions
-  may not know the H5's SPI flash settings.
+- `sunxi-tools`, for `sunxi-fel`, built from its git repository
+  (`https://github.com/linux-sunxi/sunxi-tools`; `make sunxi-fel` needs
+  libusb, zlib and libfdt, which comes with the device tree compiler). The
+  packaged release 1.4.2 is too old: it has no `spiflash-` commands, so step
+  1.1 ends with `Invalid command spiflash-write`, and its `uboot` command
+  predates the FIT format of this build's U-Boot (step 1.1a). `sunxi-fel`
+  without arguments lists the commands a build has. Where a command below
+  says `sunxi-fel`, give the path of the one you built.
 - `picocom`, the serial terminal.
-- `lrzsz`, for Y-modem transfers (`sb`; some distributions install it under
-  another name, such as `lsb` or `lrzsz-sb`. Use the name yours has in the
-  commands below).
+- `lrzsz`, for Y-modem transfers. Its sender is `sb`; some distributions
+  install it under another name, such as `lsb` or `lrzsz-sb` (Arch, Manjaro).
+  Use the name yours has in the commands below.
 - For stage 2 only: a TFTP server. The commands in 2.3 use `dnsmasq`.
 - For stage 3 only: an SSH client (`ssh`) on a PC in the same network as the
   board, and a way for that PC to resolve `.local` names (Avahi with
@@ -82,12 +88,51 @@ Build commit: ______________ Size (bytes): ______________ sha256: ______________
 **Serial console**
 
 ```sh
-picocom -b 115200 --send-cmd 'sb -vv' /dev/ttyUSB0
+picocom -b 115200 --send-cmd 'sb --ymodem -k -vv' /dev/ttyUSB0
 ```
 
 The adapter may appear under another name (`ls /dev/ttyUSB* /dev/ttyACM*`).
 picocom keys: `C-a C-b` sets the baud rate, `C-a C-s` sends a file, `C-a C-x`
 quits.
+
+`--ymodem` matters whenever the sender is not called `sb`: it picks its
+protocol from its name, and under any other name it starts as a Z-modem
+sender. The file then seems to go through (`Transfer complete` on the PC),
+but the end of the transfer is not the one U-Boot waits for, and U-Boot
+prints `Timed out` and `## Binary (ymodem) download aborted`. `-k` sends
+1 KiB blocks instead of 128-byte ones.
+
+**Changing speed for a transfer.** The commands that receive a file
+(`provision_ssd`, `devctl_flash_uboot`) switch to the speed in `devctl_baud`
+for the transfer and back to 115200 after it. U-Boot leads and picocom
+follows:
+
+1. Wait for `## Switch baudrate to <speed> bps and press ENTER ...`. Then
+   `C-a C-b`, type that speed, and press Enter. picocom keeps that Enter for
+   itself, so press Enter once more for U-Boot, which answers with
+   `## Ready for binary (ymodem) download ...`. (Without the second Enter the
+   transfer still starts, 20 seconds later: the waiting sender then sends a
+   probe of its own, and U-Boot takes the carriage return in it for the
+   Enter.)
+2. `C-a C-s` and the file name. U-Boot waits a little under a minute for the
+   sender to start.
+3. Wait for `## Switch baudrate to 115200 bps and press ESC ...`. Then
+   `C-a C-b`, type `115200`, press Enter, then Esc.
+
+**Transfer speed.** `devctl_baud` is 1500000 unless you set another value,
+and the adapter has to offer that speed. Not every adapter does: the classic
+CP2102 stops at about 1 Mbaud. The board's UART can only produce 1500000
+divided by a whole number (750000, 500000, 375000, 300000, 250000, ...; 115200
+is close enough to 1500000/13). With such an adapter, set the fastest of
+those speeds that it has before you run the command; for a CP2102:
+
+```
+setenv devctl_baud 500000
+```
+
+At 500000 a transfer carries at most 50 KB/s, about 20 seconds per MB. The
+setting lasts until the next reset, and longer once the environment is saved
+(provisioning saves it at its end).
 
 **Power-cycling.** A USB-serial adapter can keep the board partly powered
 through the UART lines. If the board does not reset cleanly when you unplug
@@ -148,7 +193,9 @@ message.
 
 **Result:** ______________
 
-If it fails, use 1.1a instead; otherwise go on to 1.2.
+If it says `Invalid command spiflash-write`, your `sunxi-fel` is too old:
+see "Host tools". If it fails in another way, use 1.1a instead; otherwise go
+on to 1.2.
 
 ### 1.1a (only if 1.1 failed) Write U-Boot from a U-Boot started in RAM
 
@@ -165,19 +212,21 @@ If it fails, use 1.1a instead; otherwise go on to 1.2.
    The console shows U-Boot starting. Press a key during the countdown to get
    the `=>` prompt. Messages that loading the environment from FAT or MMC
    failed are expected here.
-4. At the prompt, receive the file at 1.5 Mbaud and write it into SPI flash:
+4. At the prompt, receive the file by Y-modem and write it into SPI flash.
+   If your adapter cannot do 1500000, set `devctl_baud` first (see "Transfer
+   speed" under "Serial console").
 
    ```
    run devctl_flash_uboot
    ```
 
-   When U-Boot says to switch to 1500000 bps and press ENTER: `C-a C-b`,
-   enter `1500000`, then press Enter. Then `C-a C-s` and give the file name
-   `u-boot-sunxi-with-spl.bin`. When the transfer ends and U-Boot says to
-   switch back to 115200 bps and press ESC: `C-a C-b`, enter `115200`, then
-   press Esc. The command then writes the U-Boot area of the flash, but only
-   if the file carries the Allwinner boot header and fits the 1.5 MiB area;
-   it never touches the environment area.
+   When U-Boot says to switch speed and press ENTER: `C-a C-b`, enter the
+   speed it names, press Enter, then Enter again. Then `C-a C-s` and give the
+   file name `u-boot-sunxi-with-spl.bin`. When the transfer ends and U-Boot
+   says to switch back to 115200 bps and press ESC: `C-a C-b`, enter
+   `115200`, press Enter, then Esc. The command then writes the U-Boot area
+   of the flash, but only if the file carries the Allwinner boot header and
+   fits the 1.5 MiB area; it never touches the environment area.
 
 **Must see.** `## Total Size      = 0x... = <n> Bytes`, with `<n>` equal to the
 file size you noted under "File". Then `SF: Detected ...` and a line
@@ -185,8 +234,9 @@ file size you noted under "File". Then `SF: Detected ...` and a line
 
 **Do not** run `saveenv` in a U-Boot started over FEL. Write the flash only.
 
-If the transfer fails at 1500000, type `setenv devctl_baud 115200` and repeat
-step 4 (no speed switching then; it takes longer).
+If the transfer fails, set a lower speed (see "Transfer speed"; with
+`setenv devctl_baud 115200` there is no speed switching, and it takes longer)
+and repeat step 4.
 
 **Result:** ______________ (also note the speed used)
 
@@ -394,15 +444,16 @@ Then:
 
 1. At `This erases the whole USB disk. Type ERASE to go on:`, type `ERASE`
    and press Enter.
-2. At `## Switch baudrate to 1500000 bps and press ENTER ...`: `C-a C-b`,
-   enter `1500000`, press Enter.
-3. At `## Ready for binary (ymodem) download to 0x42000000 at 1500000 bps...`:
+2. At `## Switch baudrate to <speed> bps and press ENTER ...` (`<speed>` is
+   `devctl_baud`: 1500000 unless you set another, see "Transfer speed"):
+   `C-a C-b`, enter that speed, press Enter, then Enter again.
+3. At `## Ready for binary (ymodem) download to 0x42000000 at <speed> bps...`:
    `C-a C-s`, give the file name
    `devices-controller-image-orange-pi-zero-plus.squashfs`, and start a
    stopwatch as you press Enter.
 4. When `sb` has finished and U-Boot says
    `## Switch baudrate to 115200 bps and press ESC ...`: stop the stopwatch,
-   then `C-a C-b`, enter `115200`, press Esc.
+   then `C-a C-b`, enter `115200`, press Enter, then Esc.
 
 U-Boot then checks the image, writes the partition table, the image into
 both slots and zeros over the start of `data`, and saves the environment.
@@ -441,13 +492,15 @@ saved environment is: repeat 2.1.) Both `sqfsls` list `fitImage`. `printenv` sho
 `devctl_slot=A`, `upgrade_available=0`, `bootcount=0`. Copy the three `guid:`
 lines of `part list` into the result: a new partition table gets new ones.
 
-If the transfer fails at 1500000 (`sb` reports errors, or U-Boot prints
-`## Binary (ymodem) download aborted`), nothing was written. Type
-`setenv devctl_baud 115200` and run `provision_ssd` again: U-Boot then does
-not ask to switch speed, and the transfer runs at about 11 KB/s, roughly
-1.5 minutes per MB of image (the network route in 2.3 is much faster).
-provision_ssd saves the environment at its end, so this speed stays set
-afterwards.
+If the transfer fails (`sb` reports errors, or U-Boot prints
+`## Binary (ymodem) download aborted`), nothing was written. If U-Boot does
+not answer the Esc afterwards, power-cycle the board and stop at the prompt.
+Check the send command against "Serial console", set a lower speed (see
+"Transfer speed") and run `provision_ssd` again. With
+`setenv devctl_baud 115200` U-Boot does not ask to switch speed, and the
+transfer runs at about 11 KB/s, roughly 1.5 minutes per MB of image (the
+network route in 2.3 is much faster). provision_ssd saves the environment at
+its end, so the speed stays set afterwards.
 
 Transfer time (mm:ss): ______________ Speed used: ______________
 
@@ -499,9 +552,12 @@ Speed shown by TFTP: ______________
 
 In each case below, U-Boot must print the message given, and **no**
 `Writing GPT`, `usb write` or `Saving Environment` line. After all four,
-`part list usb 0` must still show the `guid:` lines you copied in 2.3, and
-`printenv devctl_slot upgrade_available bootcount` must still show `A`, `0`,
-`0`.
+`part list usb 0` must still show the `guid:` lines you copied in 2.3 (2.2 if
+you skipped 2.3), and `printenv devctl_slot upgrade_available bootcount` must
+still show `A`, `0`, `0`. If the board was power-cycled since the
+provisioning, `bootcount` shows `1` instead: U-Boot counts every start in
+memory, and saves the count only while an update is on trial. 2.8 reads the
+saved value.
 
 a. **Wrong word.** `run provision_ssd`, then type `erase` (lower case).
    Must see `Not confirmed. Nothing was written.`, and no request to switch
@@ -518,7 +574,9 @@ b. **Transfer cancelled.** `run provision_ssd`, type `ERASE`, switch speed
    U-Boot stops at once if the sender sent a cancel as it quit, otherwise
    when its retries run out, after about 40 seconds.
    Must see `## Binary (ymodem) download aborted`. Then switch back to 115200
-   and press Esc as U-Boot asks.
+   and press Esc as U-Boot asks. After a cancelled transfer U-Boot may not
+   answer that Esc, at either speed: power-cycle the board then and stop at
+   the prompt (nothing was written), and note it in the result.
 
 c. **Wrong file.** `run provision_ssd`, type `ERASE`, and send a file that is
    not a SquashFS image: the `.swu` update file if the build has one yet,
@@ -528,9 +586,11 @@ c. **Wrong file.** `run provision_ssd`, type `ERASE`, and send a file that is
 d. **Two USB drives.** Plug a USB stick into a free USB port, then
    `run provision_ssd`. Must see
    `More than one USB storage device: unplug all but the SSD. Nothing was written.`,
-   and no `ERASE` question. Unplug the stick afterwards.
+   and no `ERASE` question. Unplug the stick afterwards and run `usb reset`,
+   so that the SSD is USB device 0 again for the check above.
 
-**Result:** a (`erase`) ______ a (`don't`) ______ b ______ c ______ d ______
+**Result:** a (`erase`) ______ a (`don't`) ______ b ______ (Esc answered
+afterwards: ______) c ______ d ______
 GUIDs unchanged: ______
 
 ### 2.5 Update U-Boot from the prompt
