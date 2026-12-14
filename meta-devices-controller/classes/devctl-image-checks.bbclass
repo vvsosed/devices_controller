@@ -800,7 +800,8 @@ devctl_check_update() {
 # files; devctl-confirm-boot.service runs confirm-boot as a oneshot after
 # multi-user.target and is enabled in multi-user.target.wants (without it a
 # trial is never confirmed and U-Boot returns to the old slot after three
-# starts); the programs the two scripts run are in the image.
+# starts); the programs the two scripts run are in the image (systemctl:
+# confirm-boot restarts the board on a degraded boot of the slot on trial).
 devctl_check_update_command() {
 	for f in ${sbindir}/devctl-update ${libexecdir}/devctl/confirm-boot ${libexecdir}/devctl/devctl-slot; do
 		p=$(devctl_image_path $f)
@@ -830,7 +831,7 @@ devctl_check_update_command() {
 		bbplain "devctl-image-checks: multi-user.target.wants/devctl-confirm-boot.service: no link"
 		devctl_check_failed "devctl-confirm-boot.service is not enabled in multi-user.target.wants"
 	fi
-	for tool in fw_printenv fw_setenv mountpoint stat readlink ln tr awk mkdir rmdir rm flock; do
+	for tool in fw_printenv fw_setenv mountpoint stat readlink ln tr awk mkdir rmdir rm flock systemctl; do
 		devctl_check_tool $tool
 	done
 }

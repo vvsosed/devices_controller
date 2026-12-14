@@ -10,10 +10,36 @@
 #   - upgrade_available is 1;
 #   - the running slot (devctl-slot running) is the slot on trial: the one U-Boot
 #     boots for devctl_slot, B for "B" and A for anything else, unset included;
-#   - the data partition is mounted on /data (a degraded boot is not a good
-#     boot: the trial stays open and U-Boot returns to the other slot unless
-#     a later start confirms it).
-# Otherwise it writes nothing, says why, and exits 0, with one exception:
+#   - the data partition is mounted on /data.
+# Otherwise it writes nothing, says why, and exits 0, with the exceptions
+# below.
+#
+# A degraded boot of the slot on trial (the first two conditions hold, /data
+# is not a mount point) is not a good boot: the trial stays open, nothing is
+# written, and the script restarts the board (systemctl --no-block reboot),
+# once, after saying why in the journal and on the console. SSH is off in a
+# degraded boot, so nobody may be there to restart it, and an update that
+# broke /data must roll back by itself. The restarts this makes are bounded by
+# U-Boot (common/autoboot.c, drivers/bootcount/bootcount_env.c, and
+# devctl-uboot.env):
+#   - every start while upgrade_available is not 0 is counted: U-Boot adds 1
+#     to bootcount and saves the environment (bootcount_inc, bootcount_store)
+#     before it chooses between bootcmd and altbootcmd;
+#   - once bootcount passes bootlimit, U-Boot runs altbootcmd instead of
+#     bootcmd: devctl_rollback names the other slot in devctl_slot, sets
+#     upgrade_available=0 and bootcount=0, saves, and starts that slot, which
+#     ends the trial; a later start before that may confirm the slot instead;
+#   - this script restarts only in this branch: with no trial, or with the
+#     other slot running (the roll-back has happened, or its save failed),
+#     it never does.
+# So after devctl-update (bootcount=0) the slot on trial is started at most
+# bootlimit times, and the start after that is the other slot's. This rests
+# on U-Boot's saves: a start whose count cannot be saved to the SPI flash is
+# not counted.
+# U-Boot compares only a bootlimit above 0 (bootcount_error), so the restart
+# is made only when bootlimit reads as a decimal number above 0; otherwise the
+# script says so and exits 1. A console that cannot be written does not stop
+# the restart; a restart that cannot be requested is reported, exit 1.
 #
 # upgrade_available 0 or not set is no trial (U-Boot reads an unset value as
 # 0). Any other value was not written by devctl-update or SWUpdate. U-Boot
@@ -29,15 +55,26 @@
 # confirmed, 1 is NOT confirmed, anything else (or nothing readable) leaves the
 # confirmation uncertain, and the message says which.
 #
-# All output goes to the journal through the unit. Test seams: DEVCTL_SLOT_BIN,
-# DEVCTL_DATA_MOUNT.
+# All output goes to the journal through the unit; in a degraded boot of the
+# slot on trial it goes to the console as well. Test seams: DEVCTL_SLOT_BIN,
+# DEVCTL_DATA_MOUNT, DEVCTL_SYSTEMCTL, DEVCTL_CONSOLE.
 set -u
 
 SLOT_BIN=${DEVCTL_SLOT_BIN:-/usr/libexec/devctl/devctl-slot}
 DATA=${DEVCTL_DATA_MOUNT:-/data}
+SYSTEMCTL=${DEVCTL_SYSTEMCTL:-systemctl}
+CONSOLE=${DEVCTL_CONSOLE:-/dev/console}
 
 log() {
 	printf 'confirm-boot: %s\n' "$*"
+}
+
+# tell <text>: log, and write the same line to the console. A console that
+# cannot be written is passed over (in a subshell, so that a failed
+# redirection cannot end this shell).
+tell() {
+	log "$*"
+	(printf 'confirm-boot: %s\n' "$*" > "$CONSOLE") 2>/dev/null || true
 }
 
 # one_line <text>: the text's non-empty lines joined by "; ".
@@ -94,7 +131,27 @@ if [ "$running" != "$tried" ]; then
 fi
 
 if ! mountpoint -q "$DATA" 2>/dev/null; then
-	log "$DATA is not a mount point: trial of slot $running left open; U-Boot starts the other slot once bootcount passes bootlimit, unless a later start confirms this one"
+	other=A
+	[ "$running" = A ] && other=B
+	limit=$(value bootlimit)
+	# Digits only, at least one of them not 0 ("unset" and "(unreadable)"
+	# are not digits).
+	case $limit in
+	'' | *[!0-9]*) above0=0 ;;
+	*[1-9]*) above0=1 ;;
+	*) above0=0 ;;
+	esac
+	if [ "$above0" = 0 ]; then
+		tell "$DATA is not a mount point: trial of slot $running left open; not restarting the board: U-Boot returns to the other slot only once bootcount passes bootlimit, and bootlimit is not a decimal number above 0 (bootlimit=$limit)"
+		exit 1
+	fi
+	tell "$DATA is not a mount point: trial of slot $running left open; restarting the board: U-Boot counts every start while a slot is on trial and starts slot $other once bootcount passes bootlimit (bootcount=$(value bootcount), bootlimit=$limit), unless a start before that confirms slot $running"
+	out=$("$SYSTEMCTL" --no-block reboot 2>&1) || {
+		status=$?
+		msg=$(one_line "$out")
+		tell "the restart could not be requested (systemctl --no-block reboot failed with exit status $status${msg:+: $msg}): slot $running keeps running with $DATA not mounted, its trial still open"
+		exit 1
+	}
 	exit 0
 fi
 

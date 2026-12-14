@@ -26,10 +26,12 @@ SYSTEMD_SERVICE:${PN} = "devctl-confirm-boot.service"
 SYSTEMD_AUTO_ENABLE:${PN} = "enable"
 
 # SWUpdate; the U-Boot environment tools, their configuration and the default
-# environment it uses when the flash holds none; the slot lookup. The other
-# programs the two scripts run (stat, readlink, ln, tr, awk, mkdir, rmdir, rm,
-# mountpoint) are BusyBox applets; the image checks look for them.
-RDEPENDS:${PN} = "swupdate libubootenv-bin u-boot-env devctl-storage"
+# environment it uses when the flash holds none; the slot lookup; systemd for
+# systemctl, with which confirm-boot restarts the board on a degraded trial
+# boot. The other programs the two scripts run (stat, readlink, ln, tr, awk,
+# mkdir, rmdir, rm, mountpoint, flock) are BusyBox applets; the image checks
+# look for them all.
+RDEPENDS:${PN} = "swupdate libubootenv-bin u-boot-env devctl-storage systemd"
 
 # The public half of the key scripts/gen-dev-keys.sh (make keys) creates. It
 # is read from DEVCTL_KEYS_DIR when do_install runs, not fetched: a missing key
