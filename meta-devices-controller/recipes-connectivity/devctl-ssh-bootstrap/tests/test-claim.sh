@@ -136,13 +136,13 @@ printf 'DROPBEAR_EXTRA_ARGS="-s"\n' > "$DEVCTL_SSH_DROPBEAR_DEFAULT"
 check "does not duplicate -s" 'DROPBEAR_EXTRA_ARGS="-s"' "$(cat "$DEVCTL_SSH_DROPBEAR_DEFAULT")"
 
 # --- Test 5: the -s guard is anchored to the assignment, not comment noise --
-# Regression test: the real on-target dropbear.default (from Task 1) has a
-# multi-line comment block that itself contains the substring "-s" (both
-# literally, and inside "devctl-ssh-bootstrap"). An unanchored `grep -q -- '-s'`
-# guard would find that comment text and conclude -s was "already present",
-# so the sed that appends it to DROPBEAR_EXTRA_ARGS would never run --
-# password auth would never actually get disabled. Mirror that file's shape
-# here and confirm -s still lands on the DROPBEAR_EXTRA_ARGS line.
+# Regression test: a comment block that itself contains the substring "-s"
+# (both literally, and inside "devctl-ssh-bootstrap"). An unanchored
+# `grep -q -- '-s'` guard would find that comment text and conclude -s was
+# "already present", so the sed that appends it to DROPBEAR_EXTRA_ARGS would
+# never run -- password auth would never actually get disabled. This project's
+# own file has no comments; the test keeps the guard honest if one is added.
+# Confirm -s still lands on the DROPBEAR_EXTRA_ARGS line.
 fresh_env
 cat > "$DEVCTL_SSH_DROPBEAR_DEFAULT" <<'CONF'
 # Root login allowed (this device's SSH access is meant to match serial
@@ -240,12 +240,12 @@ check "retry after convert failure succeeds" \
 	"ssh-ed25519 AAAAstubkey stub@devctl-ssh-bootstrap" "$(cat "$DEVCTL_SSH_AUTH_KEYS")"
 
 # --- Test 9: an unwritable ssh dir does not brick the device ---------------
-# Mimics the real /root overlay mount (devctl-overlayfs-root, Task 2) not yet
+# Mimics the real /root overlay mount (devctl-overlayfs-root) not yet
 # being finished when a login races in at boot -- mkdir -p on
 # DEVCTL_SSH_SSH_DIR fails, so authorized_keys must never get created and the
 # device must not have password auth disabled out from under it. Force the
 # failure by pre-creating a plain file at the ssh-dir path itself, so
-# `mkdir -p` fails with ENOTDIR, same as the reviewer's repro.
+# `mkdir -p` fails with ENOTDIR.
 fresh_env
 : > "$DEVCTL_SSH_SSH_DIR"
 RC=0
@@ -264,20 +264,219 @@ rm -f "$DEVCTL_SSH_SSH_DIR"
 check "retry after unwritable ssh dir succeeds" \
 	"ssh-ed25519 AAAAstubkey stub@devctl-ssh-bootstrap" "$(cat "$DEVCTL_SSH_AUTH_KEYS")"
 
-# --- Test 10: a failed -s edit is observable, not silently swallowed -------
-# The claim itself still succeeds here (authorized_keys is already installed
-# by the time the -s edit runs), so this must not be a hard failure -- but
-# if e.g. /etc is unwritable this late in boot, the sed silently no-ops and
-# every later login short-circuits at the top-of-script guard, never
-# retrying the -s edit. That must at least be logged, not swallowed.
+# --- Helpers for the tests below -----------------------------------------
+REAL_CAT=$(command -v cat)
+REAL_SED=$(command -v sed)
+REAL_MV=$(command -v mv)
+SIGNALS="HUP INT TERM QUIT PIPE ALRM"
+
+exists() { [ -e "$1" ] && echo 1 || echo 0; }
+
+residue() {
+	# Number of leftovers of a claim: lock, key temp dir, key temp file.
+	n=$(find "$WORK/run" -maxdepth 1 -name 'devctl-ssh-claim.*' | wc -l)
+	m=$(find "$WORK/rootfs" -name '.authorized_keys.*' 2>/dev/null | wc -l)
+	echo $((n + m))
+}
+
+has_s() { grep -q -- '^DROPBEAR_EXTRA_ARGS=.*-s' "$DEVCTL_SSH_DROPBEAR_DEFAULT" && echo 1 || echo 0; }
+
+# stubdir <name>: a fresh directory for stubs that goes first on PATH
+stubdir() {
+	rm -rf "$WORK/stub-$1"
+	mkdir -p "$WORK/stub-$1"
+	echo "$WORK/stub-$1"
+}
+
+# run_claim <stubdir>: run the claim with the stubs first on PATH; sets RC,
+# OUT (stdout) and ERR (stderr)
+run_claim() {
+	RC=0
+	OUT=$(PATH="$1:$PATH" "$SCRIPT" 2>"$WORK/stderr") || RC=$?
+	ERR=$(cat "$WORK/stderr")
+}
+
+# --- Test 10: the -s edit cannot work: caught before anything is shown ------
+# Pre-flight: the arguments file must be writable and its first line must be
+# in the quoted form the edit matches. Otherwise nothing is generated, shown
+# or installed, and the reason is on stderr.
+preflight_fails() {
+	# preflight_fails <description>; the arguments file is set up already
+	NOSTUB=$(stubdir none)
+	run_claim "$NOSTUB"
+	check "$1: exits non-zero" "1" "$([ "$RC" -ne 0 ] && echo 1 || echo 0)"
+	check "$1: a reason is on stderr" "1" "$([ -n "$ERR" ] && echo 1 || echo 0)"
+	case "$OUT" in
+	*"PRIVATE KEY"*) check "$1: no key shown" "none" "shown" ;;
+	*) check "$1: no key shown" "none" "none" ;;
+	esac
+	check "$1: no authorized_keys" "0" "$(exists "$DEVCTL_SSH_AUTH_KEYS")"
+	check "$1: nothing left behind" "0" "$(residue)"
+}
 fresh_env
 export DEVCTL_SSH_DROPBEAR_DEFAULT="$WORK/etc/does-not-exist/dropbear-default"
-"$SCRIPT" >/dev/null
-check "claim still succeeds even though the -s edit can't take effect" \
-	"ssh-ed25519 AAAAstubkey stub@devctl-ssh-bootstrap" "$(cat "$DEVCTL_SSH_AUTH_KEYS")"
-check_contains "failed -s edit is logged as a warning" \
-	"$(cat "$DEVCTL_SSH_TEST_LOGGER_CAPTURE")" \
-	"WARNING: failed to disable dropbear password auth after claim"
+preflight_fails "arguments file missing"
+fresh_env
+printf 'DROPBEAR_EXTRA_ARGS=-B\n' > "$DEVCTL_SSH_DROPBEAR_DEFAULT"
+preflight_fails "unquoted first line"
+check "unquoted first line: file untouched" 'DROPBEAR_EXTRA_ARGS=-B' "$(cat "$DEVCTL_SSH_DROPBEAR_DEFAULT")"
+fresh_env
+printf 'DROPBEAR_EXTRA_ARGS="" # note\n' > "$DEVCTL_SSH_DROPBEAR_DEFAULT"
+preflight_fails "trailing text after the closing quote"
+if [ "$(id -u)" != 0 ]; then
+	fresh_env
+	chmod 0444 "$DEVCTL_SSH_DROPBEAR_DEFAULT"
+	preflight_fails "arguments file not writable"
+	chmod 0644 "$DEVCTL_SSH_DROPBEAR_DEFAULT"
+fi
+
+# --- Test 13: the edit fails after the pre-flight passed: key rolled back --
+fresh_env
+S=$(stubdir noopsed)
+cat > "$S/sed" <<'FAKE'
+#!/bin/sh
+# The edit silently does nothing.
+exit 0
+FAKE
+chmod +x "$S/sed"
+run_claim "$S"
+check "no-op edit: exits non-zero" "1" "$([ "$RC" -ne 0 ] && echo 1 || echo 0)"
+check "no-op edit: the key is removed again" "0" "$(exists "$DEVCTL_SSH_AUTH_KEYS")"
+check "no-op edit: no -s" "0" "$(has_s)"
+check_contains "no-op edit: stderr says the key is NOT valid" "$ERR" "NOT valid"
+case "$OUT" in
+*"now disabled"*) check "no-op edit: stdout does not claim password login is disabled" "ok" "claimed" ;;
+*) check "no-op edit: stdout does not claim password login is disabled" "ok" "ok" ;;
+esac
+check "no-op edit: nothing left behind" "0" "$(residue)"
+run_claim "$(stubdir none)"
+check "no-op edit: the next login claims" "ssh-ed25519 AAAAstubkey stub@devctl-ssh-bootstrap" "$(cat "$DEVCTL_SSH_AUTH_KEYS")"
+check "no-op edit: the next login adds -s" "1" "$(has_s)"
+
+# --- Test 14: a signal while the key is printed leaves the device unclaimed -
+for sig in $SIGNALS; do
+	fresh_env
+	S=$(stubdir "print-$sig")
+	cat > "$S/cat" <<FAKE
+#!/bin/sh
+# The session drops while the private key is being printed.
+case "\$1" in
+*.openssh) kill -$sig \$PPID; exit 0 ;;
+esac
+exec $REAL_CAT "\$@"
+FAKE
+	chmod +x "$S/cat"
+	run_claim "$S"
+	check "SIG$sig while printing: exits non-zero" "1" "$([ "$RC" -ne 0 ] && echo 1 || echo 0)"
+	check "SIG$sig while printing: no authorized_keys" "0" "$(exists "$DEVCTL_SSH_AUTH_KEYS")"
+	check "SIG$sig while printing: no -s" "0" "$(has_s)"
+	check "SIG$sig while printing: no lock or tmp dir left" "0" "$(residue)"
+	run_claim "$(stubdir none)"
+	check "SIG$sig while printing: the next run claims" \
+		"ssh-ed25519 AAAAstubkey stub@devctl-ssh-bootstrap" "$(cat "$DEVCTL_SSH_AUTH_KEYS")"
+	check "SIG$sig while printing: the next run adds -s" "1" "$(has_s)"
+done
+
+# --- Test 15: a failed print installs nothing --------------------------------
+fresh_env
+S=$(stubdir failcat)
+cat > "$S/cat" <<FAKE
+#!/bin/sh
+case "\$1" in
+*.openssh) exit 1 ;;
+esac
+exec $REAL_CAT "\$@"
+FAKE
+chmod +x "$S/cat"
+run_claim "$S"
+check "print fails: exits non-zero" "1" "$([ "$RC" -ne 0 ] && echo 1 || echo 0)"
+check "print fails: no authorized_keys" "0" "$(exists "$DEVCTL_SSH_AUTH_KEYS")"
+check "print fails: no -s" "0" "$(has_s)"
+check "print fails: nothing left behind" "0" "$(residue)"
+
+# --- Test 16: a signal after the edit keeps the key --------------------------
+for sig in $SIGNALS; do
+	fresh_env
+	S=$(stubdir "after-$sig")
+	cat > "$S/sed" <<FAKE
+#!/bin/sh
+# The edit is applied, then the session drops.
+$REAL_SED "\$@" || exit 1
+kill -$sig \$PPID
+exit 0
+FAKE
+	chmod +x "$S/sed"
+	run_claim "$S"
+	check "SIG$sig after the edit: authorized_keys kept" \
+		"ssh-ed25519 AAAAstubkey stub@devctl-ssh-bootstrap" "$(cat "$DEVCTL_SSH_AUTH_KEYS")"
+	check "SIG$sig after the edit: -s kept" "1" "$(has_s)"
+	check "SIG$sig after the edit: no lock or tmp dir left" "0" "$(residue)"
+done
+
+# --- Test 17: roll-back decides by reading the arguments file ---------------
+# A signal right after the key is installed. With -s absent the key goes;
+# with -s already in the file the key must stay: removing it would lock SSH out.
+for mode in absent present; do
+	fresh_env
+	[ "$mode" = present ] && printf 'DROPBEAR_EXTRA_ARGS=" -B -s"\n' > "$DEVCTL_SSH_DROPBEAR_DEFAULT"
+	S=$(stubdir "mv-$mode")
+	cat > "$S/mv" <<FAKE
+#!/bin/sh
+$REAL_MV "\$@" || exit 1
+kill -HUP \$PPID
+exit 0
+FAKE
+	chmod +x "$S/mv"
+	run_claim "$S"
+	if [ "$mode" = absent ]; then
+		check "signal after install, -s absent: key rolled back" "0" "$(exists "$DEVCTL_SSH_AUTH_KEYS")"
+	else
+		check "signal after install, -s present: key stays" "1" "$(exists "$DEVCTL_SSH_AUTH_KEYS")"
+	fi
+	check "signal after install, -s $mode: nothing left behind" "0" "$(residue)"
+done
+
+# --- Test 18: the confirmation comes last, once ------------------------------
+fresh_env
+run_claim "$(stubdir none)"
+check "success: exits zero" "0" "$RC"
+check "success: 'now disabled' appears exactly once" "1" "$(printf '%s\n' "$OUT" | grep -c 'now disabled')"
+case "${OUT%%END OPENSSH PRIVATE KEY*}" in
+*"now disabled"*) check "success: confirmation only after the key block" "after" "before" ;;
+*) check "success: confirmation only after the key block" "after" "after" ;;
+esac
+check "success: nothing on stderr" "" "$ERR"
+check "success: nothing left behind" "0" "$(residue)"
+
+# --- Test 19: a key installed with password login still on is reported ------
+fresh_env
+mkdir -p "$DEVCTL_SSH_SSH_DIR"
+echo "ssh-ed25519 AAAAhandmade" > "$DEVCTL_SSH_AUTH_KEYS"
+run_claim "$(stubdir none)"
+check "key without -s: exits zero" "0" "$RC"
+check_contains "key without -s: warning on stderr" "$ERR" "password login is still ON"
+check_contains "key without -s: warning says how to turn it off" "$ERR" "-s"
+check "key without -s: key file untouched" "ssh-ed25519 AAAAhandmade" "$(cat "$DEVCTL_SSH_AUTH_KEYS")"
+check "key without -s: arguments file untouched" 'DROPBEAR_EXTRA_ARGS=""' "$(cat "$DEVCTL_SSH_DROPBEAR_DEFAULT")"
+check "key without -s: nothing on stdout" "" "$OUT"
+printf 'DROPBEAR_EXTRA_ARGS=" -s"\n' > "$DEVCTL_SSH_DROPBEAR_DEFAULT"
+run_claim "$(stubdir none)"
+check "key with -s: silent" "" "$OUT$ERR"
+check "key with -s: exits zero" "0" "$RC"
+
+# --- Test 20: a failure writing the key file leaves nothing -------------------
+fresh_env
+S=$(stubdir failchmod)
+cat > "$S/chmod" <<'FAKE'
+#!/bin/sh
+exit 1
+FAKE
+chmod +x "$S/chmod"
+run_claim "$S"
+check "key file write fails: exits non-zero" "1" "$([ "$RC" -ne 0 ] && echo 1 || echo 0)"
+check "key file write fails: no authorized_keys" "0" "$(exists "$DEVCTL_SSH_AUTH_KEYS")"
+check "key file write fails: no temporary key file" "0" "$(residue)"
+check "key file write fails: no -s" "0" "$(has_s)"
 
 # --- Test 11: the image's argument line gains -s once; other lines stay ------
 # The allow-empty-password feature puts -B into the arguments, and this

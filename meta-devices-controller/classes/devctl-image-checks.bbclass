@@ -255,6 +255,13 @@ devctl_check_dropbear() {
 		args=$(grep '^DROPBEAR_EXTRA_ARGS=' "$f" | tail -n 1 || true)
 		keydirs=$(grep '^DROPBEAR_RSAKEY_DIR=' "$f" || true)
 		lastkeydir=$(echo "$keydirs" | tail -n 1)
+		# The claim adds -s with a sed that matches DROPBEAR_EXTRA_ARGS="...":
+		# in any other form (unquoted, text after the closing quote) the edit
+		# would silently do nothing.
+		first=$(grep -m1 '^DROPBEAR_EXTRA_ARGS=' "$f" || true)
+		if ! echo "$first" | grep -q '^DROPBEAR_EXTRA_ARGS=".*"$'; then
+			devctl_check_failed "the first DROPBEAR_EXTRA_ARGS line ($first) is not of the form DROPBEAR_EXTRA_ARGS=\"...\": the claim could not add -s"
+		fi
 		case "$args" in
 		*-B*) ;;
 		*) devctl_check_failed "dropbear arguments ($args) do not contain -B: root cannot log in with its empty password" ;;
@@ -292,8 +299,17 @@ devctl_check_dropbear() {
 }
 
 # The claim (devctl-ssh-bootstrap): the script and the login hook that starts
-# it are installed and executable.
+# it are installed and executable, and so are the two Dropbear tools it runs
+# (symbolic links to dropbearmulti; test -x follows a relative link).
 devctl_check_ssh_claim() {
+	for f in ${sbindir}/dropbearkey ${sbindir}/dropbearconvert; do
+		if [ -x "${IMAGE_ROOTFS}$f" ]; then
+			bbplain "devctl-image-checks: $f: executable ($(readlink "${IMAGE_ROOTFS}$f" || echo file))"
+		else
+			bbplain "devctl-image-checks: $f: missing or not executable"
+			devctl_check_failed "$f is missing or not executable: the claim cannot generate a key"
+		fi
+	done
 	for f in ${libexecdir}/devctl-ssh-bootstrap/claim ${sysconfdir}/profile.d/devctl-ssh-claim.sh; do
 		if [ -f "${IMAGE_ROOTFS}$f" ] && [ -x "${IMAGE_ROOTFS}$f" ]; then
 			bbplain "devctl-image-checks: $f: executable file"
