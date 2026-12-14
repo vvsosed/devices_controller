@@ -5,7 +5,7 @@ stages in order; each one needs the previous one to have passed. If a step does
 not show what it must, stop there, write down what you saw (copy the console
 output), and take it back to the builder.
 
-Stages 0 and 1 and steps 2.2, 2.4 and 2.5 were run on the board on
+Stages 0 and 1 and steps 2.2, 2.4 to 2.8 and 2.11 were run on the board on
 2026-12-14; their results below are taken from the console output of that
 run. Nothing else in this runbook has been run on the board yet. "Must see"
 says what the design expects; "Result" is for what you actually saw.
@@ -25,7 +25,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2, 2.4 and 2.5 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2, 2.4 to 2.8 and 2.11 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -418,7 +418,8 @@ cp -L build/tmp/deploy/images/orange-pi-zero-plus/devices-controller-image-orang
 stat -c %s devices-controller-image-orange-pi-zero-plus.squashfs
 ```
 
-Image size (bytes): 46297088 (the builds of `cb841a7` and of `b67edde`)
+Image size (bytes): 46297088 (the builds of `cb841a7` and of `b67edde`);
+46301184 (the build of `70b4523`)
 
 **Boot from SPI flash, never over FEL, for this part.** The provisioning
 commands end by saving the environment. A U-Boot started over FEL keeps its
@@ -681,7 +682,13 @@ and no `SF:` or `bytes written` line. Then power-cycle and stop at the prompt:
 U-Boot starts as before, with no `bad CRC` warning, and
 `printenv devctl_slot` shows `devctl_slot=A`.
 
-**Result:** ______________
+**Result:** PASS (2026-12-14), at 500000 (the sender's figure: 47486 bytes
+per second): `## Total Size      = 0x02c27000 = 46297088 Bytes`, then, after
+Esc, `No Allwinner boot header: not a U-Boot image. Flash not changed.`, with
+no `SF:` or `bytes written` line. U-Boot answered the Esc after this
+completed transfer. The next start, stopped at the prompt, loaded the
+environment with `OK` and no `bad CRC` warning, and `printenv devctl_slot`
+showed `devctl_slot=A`.
 
 ---
 
@@ -752,8 +759,25 @@ Log in, then:
 `systemctl status <unit> --no-pager` for each one and copy the output: it
 does not stop this stage, but the builder needs it.
 
-**Result:** ______________ (`/proc/cmdline`: ______________;
-failed units: ______________)
+**Result:** PASS (2026-12-14, image of `b67edde`), with one failed unit.
+On the console: `11534816 bytes read in 453 ms (24.3 MiB/s)`,
+`Starting kernel ...`, once
+`data-prepare: /dev/sda3 is blank: creating the filesystem` (about 11
+seconds passed before `EXT4-fs (sda3): mounted filesystem`), no
+`DEVCTL: /data is not available` line, and the login prompt. After the
+login: `/data is a mountpoint`, and the three mounts
+`/dev/sda3 /data ext4 rw,relatime`,
+`/data/overlay-etc/upper /etc overlay rw,relatime,...` and
+`overlay /root overlay rw,relatime,...`.
+(`/proc/cmdline`:
+`console=ttyS0,115200 root=PARTUUID=c0855e98-d397-4254-9762-d6dfb9f80d60 rootfstype=squashfs ro rootwait devctl.slot=A`;
+failed units: `1 loaded units listed.`,
+`systemd-networkd-persistent-storage.service`, with
+`status=238/STATE_DIRECTORY` and
+`Failed to set up special execution directory in /var/lib: Read-only file system`.
+In the boot log the unit starts before `Bind mount volatile /var/lib`, the
+step that makes `/var/lib` writable; commit `70b4523` followed from that:
+the unit is masked.)
 
 ### 2.8 SPI flash and U-Boot environment seen from Linux
 
@@ -778,8 +802,20 @@ The environment tools on Linux (`fw_printenv`, `fw_setenv`) use
 - `fw_printenv` prints `devctl_slot=A`, `upgrade_available=0` and
   `bootcount=0`, and no error message.
 
-**Result:** name ______________ size ______________ erasesize ______________
-fw_printenv ______________
+**Result:** FAIL (2026-12-14, image of `b67edde`): Linux has no SPI flash.
+`ls /sys/class/mtd/` prints nothing, `/sys/kernel/debug/devices_deferred`
+holds `1c68000.spi`, and `fw_printenv devctl_slot upgrade_available bootcount`
+prints `Cannot initialize environment`. The boot log has
+`platform 1c68000.spi: deferred probe pending: (reason unknown)`, and the
+journal of `devctl-confirm-boot` has
+`the U-Boot environment cannot be read (fw_printenv -n upgrade_available failed with exit status 1): nothing confirmed`.
+The kernel of this image was built without the driver of the DMA controller
+(`CONFIG_DMA_SUN6I is not set`); the device tree gives SPI0 two DMA
+channels, and the SPI driver does not start without that driver. Commit
+`dd98b85` followed from that.
+
+On an image with the driver: name ______________ size ______________
+erasesize ______________ fw_printenv ______________
 
 ### 2.9 Read-only root, writable /data, /etc and /root
 
@@ -841,12 +877,20 @@ kernel log.
 
 - The SSD bridge's vendor and product ID (the `idVendor` and `idProduct`
   files of the same device directory; its `product` names it). It should be
-  the ID you recorded in 1.4. ______________ : ______________
+  the ID you recorded in 1.4. `152d` : `0578` (`1-1`,
+  `USB to ATA/ATAPI Bridge`), as in 1.4.
 - Whether it uses UAS: an entry such as `1-1:1.0` under `drivers/uas/`, and
   `scsi host0: uas` in the log, mean yes; an entry under
   `drivers/usb-storage/` and `scsi host0: usb-storage` mean no.
-  UAS: yes / no
+  UAS: no (`1-1:1.0` is under `drivers/usb-storage/`, nothing under
+  `drivers/uas/`; `scsi host0: usb-storage 1-1:1.0`).
 - Any `error`, `reset` or `I/O error` line about the disk: copy it.
+  None. The log has
+  `usb-storage 1-1:1.0: Quirks match for vid 152d pid 0578: 1000000` and
+  `sd 0:0:0:0: [sda] Disabling FUA`: the kernel's own setting for this
+  bridge. The lines with `error` or `reset` in the output are not about the
+  disk: `musb-sunxi 1c19000.usb: probe with driver musb-sunxi failed with error -22`
+  (the micro-USB port) and three lines of the Wi-Fi driver.
 
 **If the disk misbehaves** (such lines appear, the boot stalls on the disk,
 or later steps show disk errors), turn UAS off for this bridge and repeat
@@ -863,7 +907,8 @@ boot
 After the boot, `cat /proc/cmdline` must end in that setting, and the
 bridge must now be listed under `drivers/usb-storage/`.
 
-**Result:** ______________ (quirk set: no / yes, value: ______________)
+**Result:** (2026-12-14, image of `b67edde`) Recorded as above; the disk
+did not misbehave. (quirk set: no)
 
 ### 2.12 Re-provisioning starts /data again
 
@@ -1028,12 +1073,12 @@ ______________ ; `uptime` ______________ ; errors ______________
 | 2.3 Provisioned over the network (TFTP speed) | |
 | 2.4 Wrong word, cancelled transfer, wrong file, two drives: nothing written | PASS; after the cancelled transfer U-Boot did not answer Esc until a power-cycle |
 | 2.5 U-Boot updated from the prompt, environment kept | Update as required (212992 bytes written, 640901 skipped); the boot right after it was not recorded |
-| 2.6 U-Boot update refuses the `.squashfs` | |
-| 2.7 First boot: `data` created, login, `/data`, `/etc`, `/root` mounted (failed units) | |
-| 2.8 mtd0 size and erasesize, `fw_printenv` | |
+| 2.6 U-Boot update refuses the `.squashfs` | PASS |
+| 2.7 First boot: `data` created, login, `/data`, `/etc`, `/root` mounted (failed units) | PASS; one failed unit, `systemd-networkd-persistent-storage.service` |
+| 2.8 mtd0 size and erasesize, `fw_printenv` | FAIL on the image of `b67edde`: no `/dev/mtd0` (SPI0 does not start); to be repeated on an image with the DMA driver (commit `dd98b85`) |
 | 2.9 Root read-only; `/data`, `/etc`, `/root` writable | |
 | 2.10 Second boot: nothing formatted, files kept | |
-| 2.11 USB bridge ID, UAS yes/no, quirk needed | |
+| 2.11 USB bridge ID, UAS yes/no, quirk needed | `152d:0578`, UAS no, no quirk needed |
 | 2.12 Re-provisioning empties `/data` | |
 | 2.13 Damaged `data`: degraded boot, nothing formatted, login works; recovered | |
 | 2.14 Second USB drive: same boot disk | |
@@ -1696,18 +1741,18 @@ error after it, a second save (the return) and the other slot starting. With
 **Before you start**
 
 1. **Build.** A build made at or after the commit
-   `fix: confirm-boot restarts the board when a trial boots degraded`
-   (the first one with this stage's scripts as described here), with the
-   Wi-Fi credentials file of stage 3 in place: `make build`. The author's
-   build of commit `b67edde` (made without a credentials file, which changes
-   the image but not U-Boot) made these; yours may differ in name and
-   checksum, except U-Boot:
+   `fix: the kernel has the DMA driver the SPI flash controller waits for`
+   (`dd98b85`; in an older image Linux has no `/dev/mtd0`, see 2.8, and
+   nothing in this stage can work), with the Wi-Fi credentials file of
+   stage 3 in place: `make build`. The author's build of commit `70b4523`
+   (made without a credentials file, which changes the image but not
+   U-Boot) made these; yours may differ in name and checksum, except U-Boot:
 
    | File in `build/tmp/deploy/images/orange-pi-zero-plus/` | Size (bytes) | sha256 |
    |---|---|---|
    | `u-boot-sunxi-with-spl.bin` | 853893 | `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` |
-   | `devices-controller-image-orange-pi-zero-plus.squashfs` | 46297088 | `b73a01661238524f72029f550f97d2bcae42c3be9348b02fc376275bf4e2b67d` |
-   | `devices-controller-update-orange-pi-zero-plus.swu` | 46300672 | `0e807c297681cf23c84c264cb0aa07825c20d72caa84e6ec7b7435c484f823ef` |
+   | `devices-controller-image-orange-pi-zero-plus.squashfs` | 46301184 | `c2f1f6c35e42d6d3e280609bbf8ad341cf329703d6f99176de3c88e56a7bd483` |
+   | `devices-controller-update-orange-pi-zero-plus.swu` | 46304768 | `436e00af91fe5616dcc846cabb61728712f7d8d7bb44eb0f0e306c239b717ea5` |
 
 2. **U-Boot.** Stage 4 needs no change to it: the sha256 of
    `u-boot-sunxi-with-spl.bin` is the one above, the same as for stage 3. If
