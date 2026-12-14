@@ -1,9 +1,10 @@
 # Devices Controller additions to the linux-mainline kernel for the Orange Pi
 # Zero Plus: everything on the way to the root file system on the USB SSD is
 # built in (there is no initramfs), the USB ports on the 13-pin header are
-# enabled, and the SPI flash is /dev/mtd0 for U-Boot's environment. The FIT
-# image /boot/fitImage is made by oe-core's linux-yocto-fitimage recipe from
-# what this recipe deploys (kernel-fit-extra-artifacts, machine file).
+# enabled, the SPI flash is /dev/mtd0 for U-Boot's environment, and the SDIO
+# controller of the Wi-Fi chip is enabled (driver: recipes-kernel/rtl8189fs).
+# The FIT image /boot/fitImage is made by oe-core's linux-yocto-fitimage recipe
+# from what this recipe deploys (kernel-fit-extra-artifacts, machine file).
 # Build-time assertions stop the build when any of that is missing from the
 # result, or when the kernel is too large for U-Boot's bootm.
 
@@ -45,10 +46,12 @@ DEVCTL_REQUIRED_CONFIG:orange-pi-zero-plus = " \
     CONFIG_ZRAM=y \
     CONFIG_ZRAM_BACKEND_LZ4=y \
     CONFIG_RFKILL=y \
-    CONFIG_CFG80211=y \
+    CONFIG_CFG80211=m \
     CONFIG_STMMAC_ETH=y \
     CONFIG_DWMAC_SUN8I=y \
     CONFIG_REALTEK_PHY=y \
+    CONFIG_MMC=y \
+    CONFIG_MMC_SUNXI=y \
     CONFIG_SPI_SUN6I=y \
     CONFIG_MTD=y \
     CONFIG_MTD_SPI_NOR=y \
@@ -59,9 +62,10 @@ DEVCTL_REQUIRED_CONFIG:orange-pi-zero-plus = " \
     CONFIG_PANIC_TIMEOUT=10 \
 "
 
-# --- Assertion: header USB ports and SPI flash are enabled in the device tree -
+# --- Assertion: header USB ports, SPI flash and Wi-Fi are enabled in the DT ---
 # EHCI2, OHCI2, EHCI3, OHCI3: the ports on the 13-pin header (the SSD is on
-# one of them). SPI0, the controller of the flash: /dev/mtd0.
+# one of them). SPI0, the controller of the flash: /dev/mtd0. MMC1, the SDIO
+# controller of the RTL8189FTV Wi-Fi chip (child node wifi@1).
 DEVCTL_KERNEL_DTB ??= ""
 DEVCTL_KERNEL_DTB:orange-pi-zero-plus = "allwinner/sun50i-h5-orangepi-zero-plus.dtb"
 DEVCTL_KERNEL_OKAY_NODES ??= ""
@@ -71,6 +75,7 @@ DEVCTL_KERNEL_OKAY_NODES:orange-pi-zero-plus = " \
     /soc/usb@1c1d000 \
     /soc/usb@1c1d400 \
     /soc/spi@1c68000 \
+    /soc/mmc@1c10000 \
 "
 
 do_devctl_dtb_assert() {

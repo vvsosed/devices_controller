@@ -31,6 +31,10 @@ OVERLAYFS_ETC_INIT_TEMPLATE = "${DEVCTL_LAYERDIR}/files/devctl-preinit.sh.in"
 # and /data scripts with the degraded-boot notice; the /root overlay.
 IMAGE_INSTALL += "linux-yocto-fitimage kernel-modules u-boot-env libubootenv-bin devctl-storage devctl-overlayfs-root"
 
+# Wi-Fi: the RTL8189FTV driver, loaded at boot (recipes-kernel/rtl8189fs), and
+# the regulatory database that the cfg80211 module loads from /lib/firmware.
+IMAGE_INSTALL += "kernel-module-8189fs wireless-regdb-static"
+
 # The root file system is read-only: the mount point must be in the image.
 devctl_create_data_mountpoint() {
     install -d -m 0755 ${IMAGE_ROOTFS}${OVERLAYFS_ETC_MOUNT_POINT}

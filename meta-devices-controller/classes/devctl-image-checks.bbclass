@@ -35,6 +35,8 @@ devctl_image_checks() {
 	devctl_check_volatile_log
 	devctl_check_no_plain_kernel
 	devctl_check_uboot_env_files
+	devctl_check_wifi_driver
+	devctl_check_regulatory_db
 	if [ "$devctl_failures" -gt 0 ]; then
 		bbfatal "devctl-image-checks: $devctl_failures problem(s) in the root file system, listed above"
 	fi
@@ -171,6 +173,64 @@ devctl_check_uboot_env_files() {
 		bbplain "devctl-image-checks: /etc/u-boot-initial-env: missing"
 		devctl_check_failed "/etc/u-boot-initial-env is missing"
 	fi
+}
+
+# The Wi-Fi driver (recipes-kernel/rtl8189fs) is loaded at boot: 8189fs.ko is
+# in the module tree, depmod has listed it in modules.dep (modprobe finds a
+# module and the modules it needs there), and a modules-load.d file that
+# systemd-modules-load reads names it.
+devctl_check_wifi_driver() {
+	modules=${IMAGE_ROOTFS}${nonarch_base_libdir}/modules
+	# "|| true": BitBake runs shell functions with set -e, and these two
+	# fail when there is nothing to find.
+	found=$(find "$modules" -name 8189fs.ko -printf '%P ' 2>/dev/null || true)
+	if [ -n "$found" ]; then
+		bbplain "devctl-image-checks: 8189fs.ko in ${nonarch_base_libdir}/modules: $found"
+	else
+		bbplain "devctl-image-checks: 8189fs.ko in ${nonarch_base_libdir}/modules: none"
+		devctl_check_failed "8189fs.ko (Wi-Fi driver) is not in ${nonarch_base_libdir}/modules"
+	fi
+	dep=$(cat "$modules"/*/modules.dep 2>/dev/null | grep -E '(^|/)8189fs\.ko:' || true)
+	if [ -n "$dep" ]; then
+		bbplain "devctl-image-checks: modules.dep: $dep"
+	else
+		bbplain "devctl-image-checks: modules.dep: no line for 8189fs.ko"
+		devctl_check_failed "modules.dep has no line for 8189fs.ko"
+	fi
+	autoload=""
+	for dir in ${sysconfdir}/modules-load.d ${nonarch_libdir}/modules-load.d; do
+		for conf in ${IMAGE_ROOTFS}$dir/*.conf; do
+			if [ -f "$conf" ] && [ ! -L "$conf" ] && grep -qx '8189fs' "$conf"; then
+				autoload="$autoload $dir/$(basename "$conf")"
+			fi
+		done
+	done
+	if [ -n "$autoload" ]; then
+		bbplain "devctl-image-checks: modules-load.d files naming 8189fs:$autoload"
+	else
+		bbplain "devctl-image-checks: modules-load.d files naming 8189fs: none"
+		devctl_check_failed "no file in ${sysconfdir}/modules-load.d or ${nonarch_libdir}/modules-load.d loads 8189fs at boot"
+	fi
+}
+
+# cfg80211 (a module: recipes-kernel/linux/files/devctl.cfg) loads the
+# regulatory database and its signature from the firmware directory when it
+# loads. The kernel reads them as /lib/firmware/<name>, which must lead to the
+# installed file inside the image (test -ef follows links on the build host,
+# so a /lib link with an absolute target fails this check).
+devctl_check_regulatory_db() {
+	for name in regulatory.db regulatory.db.p7s; do
+		f=${IMAGE_ROOTFS}${nonarch_base_libdir}/firmware/$name
+		if [ -f "$f" ] && [ ! -L "$f" ]; then
+			bbplain "devctl-image-checks: ${nonarch_base_libdir}/firmware/$name: regular file, $(stat -c %s "$f") bytes"
+			if [ ! "${IMAGE_ROOTFS}/lib/firmware/$name" -ef "$f" ]; then
+				devctl_check_failed "/lib/firmware/$name, where the kernel reads it, does not lead to ${nonarch_base_libdir}/firmware/$name in the image"
+			fi
+		else
+			bbplain "devctl-image-checks: ${nonarch_base_libdir}/firmware/$name: missing or not a regular file"
+			devctl_check_failed "${nonarch_base_libdir}/firmware/$name is missing or not a regular file"
+		fi
+	done
 }
 
 # --- The image file -------------------------------------------------------------
