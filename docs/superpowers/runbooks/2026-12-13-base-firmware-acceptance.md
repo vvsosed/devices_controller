@@ -937,10 +937,13 @@ last.
    `meta-devices-controller/recipes-connectivity/devctl-network/files/wifi-credentials.env.example`
    to `wifi-credentials.env` in the same directory and put your network's
    name (`WIFI_SSID`), passphrase (`WIFI_PSK`) and two-letter country
-   (`WIFI_COUNTRY`) in it. The file is ignored by git: never commit it. Then
-   build `devices-controller-image` as in "Commands" of the plan. Without the
-   file the build still works, prints a warning, and ships a placeholder
-   (`CHANGE_ME`) that never associates: then 3.3 fails.
+   (`WIFI_COUNTRY`) in it. The file is ignored by git: never commit it. Its
+   values are written in clear into the image and the update file, and stay
+   in `build/` and `sstate-cache/`: treat those as secret and do not hand
+   them to anyone. Then build with `make build` (README, "Build"). Without
+   the file the build still works, prints a warning, and ships a placeholder
+   network (`CHANGE_ME`) that is turned off (`disabled=1`): Wi-Fi joins no
+   network, and 3.3 fails.
 2. **Install the new image.** Stage 2 is the only way to install an image
    yet: provision the SSD again with this build's
    `devices-controller-image-orange-pi-zero-plus.squashfs`, as in 2.2 or 2.3
@@ -949,7 +952,7 @@ last.
    including `/data`**: the files you made in stage 2, the hostname, the SSH
    host key and any key from an earlier claim are gone, and the first boot
    creates `data` again (2.12 shows this). The board is unclaimed again.
-3. **U-Boot.** This task did not change it. If the sha256 of
+3. **U-Boot.** Stage 3 needs no change to it. If the sha256 of
    `u-boot-sunxi-with-spl.bin` in the deploy directory of your build is the
    one you noted under "File" for Gate 2 (the build the author checked
    against starts `cfeb71fe`; the full value is in the deploy directory:
@@ -1187,8 +1190,9 @@ resolves `.local` names at all (for example with another device's name).
 `active (listening)`. Logging in on the serial console, as you just did, must
 not have started the claim: nothing was printed about a key.
 
-A board that already ran an image from before the Task 9 build keeps `/root`
-at `755`: the mode is applied only when `/data/upper/root` is first created.
+A board that already ran an image older than this stage's (one without the
+SSH claim) keeps `/root` at `755`: the mode is applied only when
+`/data/upper/root` is first created.
 With the install in "Before you start" this does not apply, because the
 install made `data` anew. If you skipped it and `stat` prints `755`, run
 `# chmod 0700 /data/upper/root`, then reboot, or provision again.
@@ -1235,11 +1239,47 @@ NOT valid, the next login tries again` means nothing changed: this login
 makes a new key, so discard the old one. `claimed: the key shown is valid and
 password login is off` means it did finish: keep the key. `the key shown is
 installed, but password login may still be on: check /etc/default/dropbear`
-and `WARNING: an SSH key is installed but password login is still ON` mean
-the key works and `-s` is missing: on the serial console look at
+means the key works and `-s` may be missing: on the serial console look at
 `grep DROPBEAR /etc/default/dropbear`, and copy the output. `cannot write to
 /root/.ssh` or `cannot edit /etc/default/dropbear` mean a mount or a file is
 not as it should be: copy the message and `mount | grep -e /root -e /etc`.
+
+`could not take the claim lock /run/devctl-ssh-claim.lock: another session is claiming this device; if none is, restarting the device clears the lock.`
+(or the same after `the claim lock /run/devctl-ssh-claim.lock exists`)
+means another login is claiming the board, or a claim was cut off. Close
+every other SSH session to the board and log in again. If the line comes
+again with no other session open, restart the board on the serial console
+(`# reboot`) and log in again.
+
+`WARNING: an SSH key is installed but password login is still ON.` is
+followed by two lines:
+`If you hold the private key for /root/.ssh/authorized_keys, add -s to DROPBEAR_EXTRA_ARGS in /etc/default/dropbear to turn password login off.`
+and
+`If you do not, leave -s out: remove /root/.ssh/authorized_keys and log in again over SSH to be given a new key.`
+A key is installed and `-s` is missing. Find out whether the key you saved
+is that key (this runs no claim):
+
+```sh
+$ ssh -i devctl-<id>-id_ed25519 -o IdentitiesOnly=yes -o PreferredAuthentications=publickey root@devices-controller-<id>.local true; echo "exit $?"
+```
+
+`exit 0` means you hold it: add `-s` on the board, as the line says, and
+check:
+
+```
+# sed -i 's/^DROPBEAR_EXTRA_ARGS="\(.*\)"/DROPBEAR_EXTRA_ARGS="\1 -s"/' /etc/default/dropbear; sync
+# grep DROPBEAR /etc/default/dropbear
+```
+
+The `DROPBEAR_EXTRA_ARGS` line must now end in ` -s"`; go on with 3.10. Any
+other result (`Permission denied`, or you discarded the key after a
+`NOT valid` line, or saved none): never add `-s`, it would lock SSH out.
+Remove the key file instead, then log in again as at the start of this step:
+a new key is shown.
+
+```
+# rm /root/.ssh/authorized_keys; sync
+```
 
 **Result:** ______________
 
@@ -1524,7 +1564,11 @@ a save (`bootcount` becomes 4), the line
 save (the return: `devctl_slot` is set to the other slot,
 `upgrade_available=0`, `bootcount=0`) and the other slot starting
 (`common/autoboot.c`: the count is saved before the bootlimit check, which
-comes before the countdown). If the new slot cannot even be loaded, U-Boot
+comes before the countdown). A start of the new slot without `/data` (a
+degraded boot) is not confirmed either: there `devctl-confirm-boot.service`
+writes nothing, prints a line saying so on the console, and restarts the
+board by itself, so the starts are counted without anyone there (4.12). If
+the new slot cannot even be loaded, U-Boot
 goes back at once, in the same start: a save before the countdown, the load
 error after it, a second save (the return) and the other slot starting. With
 `upgrade_available=0` U-Boot saves nothing at start.
@@ -1532,7 +1576,7 @@ error after it, a second save (the return) and the other slot starting. With
 **Before you start**
 
 1. **Build.** A build made at or after the commit
-   `fix: devctl-update lock and swupdate check, confirm-boot on unknown trial values, truthful messages`
+   `fix: confirm-boot restarts the board when a trial boots degraded`
    (the first one with this stage's scripts as described here), with the
    Wi-Fi credentials file of stage 3 in place: `make build`. The author's
    build (made without a credentials file, which changes the image but not
@@ -1544,7 +1588,7 @@ error after it, a second save (the return) and the other slot starting. With
    | `devices-controller-image-orange-pi-zero-plus.squashfs` | 46297088 | `292d7c7931e2c7ec03d4c78f1f0b162867c35fdb8167d134c6843d5c3abf0cf7` |
    | `devices-controller-update-orange-pi-zero-plus.swu` | 46300672 | `a4bffdf72deb41e24f6fe0d9cc6191fc77d30d6ca4851ac5375d75287eb7f467` |
 
-2. **U-Boot.** This task did not change it: the sha256 of
+2. **U-Boot.** Stage 4 needs no change to it: the sha256 of
    `u-boot-sunxi-with-spl.bin` is the one above, the same as for stage 3. If
    yours is the same, the SPI flash already holds it: do not write it again.
    If it differs, write it as in 1.1 and run 2.1 first.
@@ -2310,30 +2354,41 @@ printed above.
 ```
 
 **Must see.** `dd` reports `4+0 records in`, `4+0 records out`. After the
-second line the board restarts at once. Do not press a key. It starts slot A (a save before
-the countdown: `bootcount` 1), with the degraded-boot line
-`DEVCTL: /data is not available - DEGRADED BOOT: nothing persists, SSH is off. Recover from this console.`
-Log in on the serial console:
+second line the board restarts at once. From here on, do not press a key
+and do not type anything: the board restarts by itself, three times, and
+returns to slot B. It takes a few minutes; just watch.
+
+The first start of slot A shows a save before the countdown (`bootcount` 1),
+`devctl.slot=A` in the kernel's command line, the degraded-boot line
+`DEVCTL: /data is not available - DEGRADED BOOT: nothing persists, SSH is off. Recover from this console.`,
+and, once the system is up (about when the `login:` prompt appears), this
+line from `devctl-confirm-boot.service`:
 
 ```
-# cat /proc/cmdline
-# mountpoint /data
-# journalctl -b -u devctl-confirm-boot.service --no-pager
-# fw_printenv devctl_slot upgrade_available bootcount
+confirm-boot: /data is not a mount point: trial of slot A left open; restarting the board: U-Boot counts every start while a slot is on trial and starts slot B once bootcount passes bootlimit (bootcount=1, bootlimit=3), unless a start before that confirms slot A
 ```
 
-**Must see.** `devctl.slot=A`; `/data is not a mountpoint`;
-`confirm-boot: /data is not a mount point: trial of slot A left open; U-Boot starts the other slot once bootcount passes bootlimit, unless a later start confirms this one`;
-`devctl_slot=A`, `upgrade_available=1`, `bootcount=1`.
-
-**Do.** `# reboot` twice more, logging in on the console each time and
-running `fw_printenv bootcount` (`2`, then `3`; slot A, degraded, each
-time, with a save before each countdown). Then `# reboot` a third time.
+then systemd's shutdown lines, `reboot: Restarting system`, and the U-Boot
+banner. The second and the third start look the same, with `bootcount=2`
+and then `bootcount=3` in that line (a save before each countdown).
 
 **Must see.** The fourth start shows, in this order: a save (`bootcount`
 4), `Warning: Bootlimit (3) exceeded. Using altbootcmd.`, the countdown, a
 second save (the return to slot B), and slot B starting (still degraded:
-`data` is still damaged). Log in:
+`data` is still damaged), with no `confirm-boot:` line on the console and no
+further restart. Write down how many starts of slot A you saw.
+
+If a start of slot A shows no `confirm-boot:` line and the board does not
+restart within two minutes of the `login:` prompt, log in on the console and
+run `# journalctl -b -u devctl-confirm-boot.service --no-pager`: a line
+`the restart could not be requested (...)` or `not restarting the board:`
+says why; copy it, then `# reboot` by hand for each start that is left. If a
+`confirm-boot:` line says `restarting the board` with a `bootcount` that
+does not go up from one start to the next, U-Boot's count is not being
+saved: stop there, interrupt the countdown at the next start, and report
+the lines.
+
+When slot B is up, log in:
 
 ```
 # cat /proc/cmdline
@@ -2365,7 +2420,7 @@ is unclaimed; claim it again as in 3.9 if you go on using it (the PC warns
 about the changed host key: `ssh-keygen -R devices-controller-<id>.local`).
 The update files on `/data` are gone with it.
 
-**Result:** ______________
+**Result:** ______________ (starts of slot A seen: ______)
 
 ### 4.13 Kernel panic and a stopped systemd restart the board
 
@@ -2431,5 +2486,5 @@ watchdog: restart after ______ s
 | 4.9 Broken init: three panicking starts, back to B on the fourth | |
 | 4.10 Power cut while slot A was written (checksum neither zeros nor the image): B starts, the next update works | |
 | 4.11 Erased environment: update works, `bootcmd` saved, no bad-CRC warning | |
-| 4.12 Damaged data: degraded trial stays open, back to B after three starts | |
+| 4.12 Damaged data: degraded trial not confirmed, the board restarts by itself, back to B on the fourth start (starts of A seen) | |
 | 4.13 Panic: restart after ~10 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart | |

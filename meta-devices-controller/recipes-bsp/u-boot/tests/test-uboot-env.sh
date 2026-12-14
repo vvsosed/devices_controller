@@ -325,9 +325,13 @@ unguarded=$(awk -v vars="$TYPED_VALUES" '
 		}
 	}' "$ENV_FILE" | words)
 check "every if that tests $TYPED_VALUES directly follows 'false;'" "" "$unguarded"
-# serverip is also expanded outside a test, in provision_ssd_net. A value that
-# the test cannot parse cannot be parsed there either (the same single
-# quotes), so the test must come first.
+# serverip is also expanded outside a test, unquoted, in provision_ssd_net.
+# hush parses a quoted argument's value again inside single quotes and an
+# unquoted one as it is, so the test refuses a value whose single quotes do
+# not pair, and it must come first so that such a value is refused before
+# serverip is used. It does not catch every value the unquoted use cannot
+# parse (a single quote with a backslash before it): see the comment above
+# provision_ssd_net in the environment file.
 # shellcheck disable=SC2016 # U-Boot text, not expanded here
 check "provision_ssd_net: devctl_need_serverip runs before serverip is used" "yes" \
 	"$(in_order "$(value_of provision_ssd_net)" devctl_need_serverip '${serverip}')"

@@ -51,7 +51,8 @@ this", or "not yet verified on hardware".
   mount point; the U-Boot environment tools have their flash layout and the
   default environment; the Wi-Fi driver is built and set to load; Dropbear is
   configured as an unclaimed device; the SquashFS is gzip-compressed;
-- the Wi-Fi credentials file (see below) is validated;
+- the Wi-Fi credentials file (see below) is validated, and the placeholder
+  network an image without it carries is turned off;
 - the update file is signed.
 
 **Verified on the board: nothing yet.** None of the runbook's stages has been
@@ -106,13 +107,19 @@ downloads and the build cache land inside `build/`.
 Before building, create
 `meta-devices-controller/recipes-connectivity/devctl-network/files/wifi-credentials.env`
 from the `.example` next to it, and fill in `WIFI_SSID`, `WIFI_PSK` and
-`WIFI_COUNTRY`. The file is git-ignored and never leaves your machine.
+`WIFI_COUNTRY`. The file is git-ignored, but its values do not stay on your
+machine: the network name and passphrase are written in clear into
+`/etc/wpa_supplicant/wpa_supplicant-wlan0.conf`, so they are inside the image
+(`.squashfs`) and the update file (`.swu`), and they remain in `build/` and
+`sstate-cache/`. Treat those files and directories as secret: do not hand an
+image or update file built with your credentials to anyone else.
 
 The build stops, naming the field, when the name is longer than 32 bytes, when
 the password is shorter than 8 or longer than 63 bytes, or when either holds a
 double quote or a control character. Spaces around a value are stripped; a
 line that starts with `export` is not read. Without the file the image gets a
-placeholder configuration and the build prints a warning.
+placeholder network (`CHANGE_ME`) that is turned off (`disabled=1`), so Wi-Fi
+joins no network, and the build prints a warning.
 
 ### Signing key
 
@@ -214,8 +221,14 @@ saveenv
 saveenv
 ```
 
-(Two `saveenv`: the two copies take turns, runbook 2.1.) This also sets the
-slot back to `A`. Two reasons:
+(Two `saveenv`: the two copies take turns, runbook 1.6.) `env default -a`
+also sets the slot back to `A` and ends an update on trial, so do this with
+no update on trial. If slot B was running (`devctl.slot=B` in
+`/proc/cmdline` before you reflashed, or `devctl_slot=B` from
+`printenv devctl_slot` at the prompt before `env default -a`), type
+`setenv devctl_slot B` after `env default -a` and before the first
+`saveenv`; otherwise the board starts whatever slot A holds, possibly an
+older image. The reset is needed for two reasons:
 
 - an environment already saved in the flash shadows the new built-in scripts,
   so the new U-Boot would go on running the old ones;
@@ -322,9 +335,12 @@ On the trial boot, `devctl-confirm-boot.service` confirms the slot once the
 system is up (`multi-user.target` reached) and `/data` is mounted. Until then
 U-Boot counts every start. When the count passes `bootlimit` (3), or when the
 new slot cannot be loaded at all, U-Boot switches back to the old slot,
-clears the trial, and boots it. A degraded boot never confirms a trial, so an
-update that breaks `/data` rolls back by itself. U-Boot is never updated by an
-update file.
+clears the trial, and boots it. A degraded boot never confirms a trial: when
+the slot on trial starts without `/data`, the confirmation says so on the
+console and restarts the board, so that U-Boot counts the starts without
+anyone there (SSH is off in a degraded boot); after three such starts U-Boot
+returns to the old slot. So an update that breaks `/data` rolls back by
+itself. U-Boot is never updated by an update file.
 
 Rollback, the refusals, the power cut and an erased environment are runbook
 stage 4 (4.1 to 4.13); none has been run on the board.
@@ -333,7 +349,8 @@ stage 4 (4.1 to 4.13); none has been run on the board.
 
 - **Degraded boot.** If `/data` cannot be mounted (after an automatic `e2fsck -p`
   repair), the boot goes on without it: nothing persists, SSH is off, a trial
-  update is not confirmed, and the console says
+  update is not confirmed (the board then restarts by itself until U-Boot
+  returns to the old slot), and the console says
   `DEVCTL: /data is not available - DEGRADED BOOT ...`. A damaged filesystem is
   never reformatted automatically. Repair it by hand from the serial console,
   or re-provision.

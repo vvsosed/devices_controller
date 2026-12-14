@@ -11,11 +11,11 @@ SYSTEMD_AUTO_ENABLE:${PN} = "disable"
 # --- Assertion: the configuration is the one the update file needs ------------
 # Every line of the defconfig that turns something on is in the final .config
 # (Kconfig drops a symbol silently when it does not exist or its dependencies
-# are not met). Beyond the plan's list: the bootloader handler, without which
-# SWUpdate refuses a sw-description that has a bootenv section ("bootloader
-# support absent", core/parser.c), and U-Boot as the default bootloader
-# interface, so that bootenv is written to the U-Boot environment. The plan's
-# CONFIG_HAVE_DOT_CONFIG=y is not used: no such symbol exists in this SWUpdate.
+# are not met). Among them: the bootloader handler, without which SWUpdate
+# refuses a sw-description that has a bootenv section ("bootloader support
+# absent", core/parser.c), and U-Boot as the default bootloader interface, so
+# that bootenv is written to the U-Boot environment. CONFIG_HAVE_DOT_CONFIG=y
+# is not asserted: no such symbol exists in this SWUpdate.
 inherit devctl-config-assert
 
 DEVCTL_REQUIRED_CONFIG = ' \

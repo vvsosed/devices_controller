@@ -278,13 +278,13 @@ lines() { printf '%s' "$1" | grep -c '' || true; }
 
 # refused <description>: the run was refused before anything was installed:
 # exit 2, swupdate not called, one line on stderr, nothing on stdout, and
-# nothing left next to the run directory.
+# nothing left next to the run directory but the lock file.
 refused() {
 	check "$1: exit status 2" 2 "$RC"
 	check "$1: swupdate not called" 0 "$(swu_calls)"
 	check "$1: one line on stderr" 1 "$(lines "$ERR")"
 	check "$1: nothing on stdout" "" "$OUT"
-	check "$1: no run directory, link or lock left" "" "$(leftovers)"
+	check "$1: no run directory or link left (the lock file is kept)" "" "$(leftovers)"
 }
 
 # --- Installs into the other slot -------------------------------------------
@@ -571,7 +571,7 @@ export STUB_SWU_RC
 run_update "$UPDATE"
 check "swupdate fails: its status is passed through" 1 "$RC"
 check "swupdate fails: swupdate called once" 1 "$(swu_calls)"
-check "swupdate fails: link, run directory and lock removed" "" "$(leftovers)"
+check "swupdate fails: link and run directory removed (the lock file is kept)" "" "$(leftovers)"
 check_lacks "swupdate fails: no Installed line" "$OUT$ERR" "Installed"
 check_contains "swupdate fails: says so" "$ERR" "swupdate failed (exit 1)"
 check_contains "swupdate fails: says the environment still boots A" "$ERR" "still boots slot A"
@@ -876,7 +876,7 @@ for sig in $SIGNALS; do
 	echo "kill -$sig \$(cat \"$WORK/state/pid\")" > "$STUB_HOOKS/swupdate"
 	run_update "$UPDATE"
 	check "SIG$sig during swupdate: exit non-zero" 1 "$([ "$RC" -ne 0 ] && echo 1 || echo 0)"
-	check "SIG$sig during swupdate: link, run directory and lock removed" "" "$(leftovers)"
+	check "SIG$sig during swupdate: link and run directory removed (the lock file is kept)" "" "$(leftovers)"
 	check_lacks "SIG$sig during swupdate: no Installed line" "$OUT$ERR" "Installed"
 	check_contains "SIG$sig during swupdate: says it was interrupted" "$ERR" "interrupted"
 	check_contains "SIG$sig during swupdate, update complete: says the next boot tries B" "$ERR" "names slot B on trial"
@@ -916,7 +916,7 @@ STUB
 	PATH="$WORK/bin:$ORIG_PATH"
 	check "SIG$sig while the link is checked: exit non-zero" 1 "$([ "$RC" -ne 0 ] && echo 1 || echo 0)"
 	check "SIG$sig while the link is checked: swupdate not called" 0 "$(swu_calls)"
-	check "SIG$sig while the link is checked: link, run directory and lock removed" "" "$(leftovers)"
+	check "SIG$sig while the link is checked: link and run directory removed (the lock file is kept)" "" "$(leftovers)"
 done
 
 # The clean-up runs once and a second signal does not interrupt it: SIGTERM
@@ -965,7 +965,7 @@ STUB
 	PATH="$WORK/bin:$ORIG_PATH"
 	check "SIG$sig during the clean-up of a good run: exit 0" 0 "$RC"
 	check "SIG$sig during the clean-up of a good run: says Installed" "Installed to slot B. Reboot to try it." "$OUT"
-	check "SIG$sig during the clean-up of a good run: link, run directory and lock removed" "" "$(leftovers)"
+	check "SIG$sig during the clean-up of a good run: link and run directory removed (the lock file is kept)" "" "$(leftovers)"
 done
 
 # The lock is released last: it is still held while the clean-up removes the

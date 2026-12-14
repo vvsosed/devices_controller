@@ -6,7 +6,7 @@ LICENSE = "MIT"
 inherit core-image devctl-image-checks
 
 # Development posture (spec 3): an empty root password, accepted on the
-# console and, once SSH is added, over the network until the board is claimed.
+# console, and over SSH until the board is claimed (devctl-ssh-bootstrap).
 IMAGE_FEATURES += "read-only-rootfs allow-empty-password allow-root-login empty-root-password"
 IMAGE_LINGUAS = ""
 
