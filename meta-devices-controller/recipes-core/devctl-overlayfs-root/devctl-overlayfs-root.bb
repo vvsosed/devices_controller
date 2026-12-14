@@ -18,7 +18,10 @@ OVERLAYFS_WRITABLE_PATHS[data] = "/root"
 # makes the upper and work directories under /data when it mounts) and
 # devctl-overlayfs-root-overlays.service (Requires=root.mount). Both are
 # skipped unless /data is a mount point.
-SRC_URI = "file://devctl-needs-data.conf"
+SRC_URI = " \
+    file://devctl-needs-data.conf \
+    file://devctl-root-mode.conf \
+"
 S = "${UNPACKDIR}"
 
 do_install:append() {
@@ -26,6 +29,8 @@ do_install:append() {
         install -d ${D}${systemd_system_unitdir}/$unit.d
         install -m 0644 ${UNPACKDIR}/devctl-needs-data.conf ${D}${systemd_system_unitdir}/$unit.d/
     done
+    # /root holds the owner's authorized_keys: 0700, not the 0755 default.
+    install -m 0644 ${UNPACKDIR}/devctl-root-mode.conf ${D}${systemd_system_unitdir}/root.mount.d/
 }
 
 FILES:${PN} += " \

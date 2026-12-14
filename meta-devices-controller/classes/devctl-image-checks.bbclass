@@ -37,6 +37,9 @@ devctl_image_checks() {
 	devctl_check_uboot_env_files
 	devctl_check_wifi_driver
 	devctl_check_regulatory_db
+	devctl_check_dropbear
+	devctl_check_ssh_claim
+	devctl_check_root_overlay_mode
 	if [ "$devctl_failures" -gt 0 ]; then
 		bbfatal "devctl-image-checks: $devctl_failures problem(s) in the root file system, listed above"
 	fi
@@ -231,6 +234,91 @@ devctl_check_regulatory_db() {
 			devctl_check_failed "${nonarch_base_libdir}/firmware/$name is missing or not a regular file"
 		fi
 	done
+}
+
+# Dropbear (spec 8.7), as the image ships it, unclaimed. /etc/default/dropbear
+# is read by dropbear@.service (EnvironmentFile=) on every connection:
+# DROPBEAR_EXTRA_ARGS holds -B (empty passwords, from allow-empty-password) and
+# neither -w (no root login) nor -s (no password login: that is what the claim
+# adds on the first login, and an image that ships it would lock everyone
+# out). DROPBEAR_RSAKEY_DIR must be /etc/dropbear, the persistent /etc overlay:
+# the read-only-rootfs hook of oe-core's rootfs-postcommands would otherwise
+# append DROPBEAR_RSAKEY_DIR=/var/lib/dropbear, which is volatile here, and the
+# host key would change at every boot. A later assignment wins in an
+# EnvironmentFile, so the last line of each variable is the one that counts,
+# and any line of DROPBEAR_RSAKEY_DIR that is not /etc/dropbear fails.
+devctl_check_dropbear() {
+	f=${IMAGE_ROOTFS}${sysconfdir}/default/dropbear
+	if [ -f "$f" ] && [ ! -L "$f" ]; then
+		bbplain "devctl-image-checks: ${sysconfdir}/default/dropbear: $(grep '^DROPBEAR' "$f" | tr '\n' ';')"
+		# "|| true": BitBake runs shell functions with set -e.
+		args=$(grep '^DROPBEAR_EXTRA_ARGS=' "$f" | tail -n 1 || true)
+		keydirs=$(grep '^DROPBEAR_RSAKEY_DIR=' "$f" || true)
+		lastkeydir=$(echo "$keydirs" | tail -n 1)
+		case "$args" in
+		*-B*) ;;
+		*) devctl_check_failed "dropbear arguments ($args) do not contain -B: root cannot log in with its empty password" ;;
+		esac
+		case "$args" in
+		*-w*) devctl_check_failed "dropbear arguments ($args) contain -w: root login is refused" ;;
+		esac
+		case "$args" in
+		*-s*) devctl_check_failed "dropbear arguments ($args) contain -s: the image would ship with password login already off" ;;
+		esac
+		if [ "$lastkeydir" != "DROPBEAR_RSAKEY_DIR=/etc/dropbear" ]; then
+			devctl_check_failed "the last DROPBEAR_RSAKEY_DIR line is '$lastkeydir', not DROPBEAR_RSAKEY_DIR=/etc/dropbear: the host key would not persist"
+		fi
+		if [ "$(echo "$keydirs" | grep -c .)" -gt 1 ]; then
+			devctl_check_failed "more than one DROPBEAR_RSAKEY_DIR line ($(echo $keydirs)): the host key directory must be set once, to /etc/dropbear"
+		fi
+	else
+		bbplain "devctl-image-checks: ${sysconfdir}/default/dropbear: missing or not a regular file"
+		devctl_check_failed "${sysconfdir}/default/dropbear is missing or not a regular file"
+	fi
+	dropin=${IMAGE_ROOTFS}${systemd_system_unitdir}/dropbear.socket.d/10-devctl-require-data.conf
+	if [ -f "$dropin" ] && [ ! -L "$dropin" ] && grep -qx 'ConditionPathIsMountPoint=/data' "$dropin"; then
+		bbplain "devctl-image-checks: dropbear.socket.d/10-devctl-require-data.conf: has ConditionPathIsMountPoint=/data"
+	else
+		bbplain "devctl-image-checks: dropbear.socket.d/10-devctl-require-data.conf: missing or without ConditionPathIsMountPoint=/data"
+		devctl_check_failed "${systemd_system_unitdir}/dropbear.socket.d/10-devctl-require-data.conf is missing or lacks ConditionPathIsMountPoint=/data: Dropbear would run in a degraded boot"
+	fi
+	socket=${IMAGE_ROOTFS}${sysconfdir}/systemd/system/sockets.target.wants/dropbear.socket
+	if [ -L "$socket" ]; then
+		bbplain "devctl-image-checks: dropbear.socket: enabled (link to $(readlink "$socket"))"
+	else
+		bbplain "devctl-image-checks: dropbear.socket: not enabled"
+		devctl_check_failed "dropbear.socket is not enabled in sockets.target.wants"
+	fi
+}
+
+# The claim (devctl-ssh-bootstrap): the script and the login hook that starts
+# it are installed and executable.
+devctl_check_ssh_claim() {
+	for f in ${libexecdir}/devctl-ssh-bootstrap/claim ${sysconfdir}/profile.d/devctl-ssh-claim.sh; do
+		if [ -f "${IMAGE_ROOTFS}$f" ] && [ -x "${IMAGE_ROOTFS}$f" ]; then
+			bbplain "devctl-image-checks: $f: executable file"
+		else
+			bbplain "devctl-image-checks: $f: missing or not executable"
+			devctl_check_failed "$f is missing or not executable"
+		fi
+	done
+}
+
+# /root holds the owner's authorized_keys. systemd makes the overlay's upper
+# directory when it mounts, with the mount unit's DirectoryMode= (default
+# 0755), and /root shows the upper directory's mode: root.mount must set 0700
+# (recipes-core/devctl-overlayfs-root/files/devctl-root-mode.conf).
+devctl_check_root_overlay_mode() {
+	dir=${IMAGE_ROOTFS}${systemd_system_unitdir}/root.mount.d
+	mode=$(cat "$dir"/*.conf 2>/dev/null | grep -x 'DirectoryMode=.*' | tail -n 1 || true)
+	if [ -n "$mode" ]; then
+		bbplain "devctl-image-checks: root.mount.d: $mode"
+	else
+		bbplain "devctl-image-checks: root.mount.d: no DirectoryMode= line"
+	fi
+	if [ "$mode" != "DirectoryMode=0700" ]; then
+		devctl_check_failed "root.mount.d does not set DirectoryMode=0700: /root would be 0755 on a normal boot"
+	fi
 }
 
 # --- The image file -------------------------------------------------------------

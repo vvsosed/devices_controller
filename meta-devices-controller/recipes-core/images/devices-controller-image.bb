@@ -35,6 +35,10 @@ IMAGE_INSTALL += "linux-yocto-fitimage kernel-modules u-boot-env libubootenv-bin
 # the regulatory database that the cfg80211 module loads from /lib/firmware.
 IMAGE_INSTALL += "kernel-module-8189fs wireless-regdb-static"
 
+# SSH: Dropbear (host key in the /etc overlay, off in a degraded boot) and the
+# claim of the device by its owner on the first SSH login.
+IMAGE_INSTALL += "dropbear devctl-ssh-bootstrap"
+
 # The root file system is read-only: the mount point must be in the image.
 devctl_create_data_mountpoint() {
     install -d -m 0755 ${IMAGE_ROOTFS}${OVERLAYFS_ETC_MOUNT_POINT}

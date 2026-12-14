@@ -1,0 +1,109 @@
+#!/bin/sh
+# Generates a unique per-device ed25519 keypair the first time anyone logs in
+# as root, installs the public half into authorized_keys, prints the private
+# half once into this already-authenticated session, then disables dropbear's
+# password auth for every login after. See
+# docs/superpowers/specs/2026-12-13-base-firmware-design.md (8.7).
+#
+# The DEVCTL_SSH_* environment variables below are test seams; they default to
+# the real system paths and are only overridden by tests/test-claim.sh.
+set -u
+
+: "${DEVCTL_SSH_AUTH_KEYS:=/root/.ssh/authorized_keys}"
+: "${DEVCTL_SSH_SSH_DIR:=/root/.ssh}"
+: "${DEVCTL_SSH_LOCK_DIR:=/run/devctl-ssh-claim.lock}"
+: "${DEVCTL_SSH_TMP_BASE:=/run}"
+: "${DEVCTL_SSH_DROPBEAR_DEFAULT:=/etc/default/dropbear}"
+: "${DEVCTL_SSH_DATA_DIR:=/data}"
+: "${DEVCTL_SSH_MOUNTINFO:=/proc/self/mountinfo}"
+
+# Claim only when persistent storage works, i.e. /data is a mount point (the
+# /etc and /root overlays live on it). Otherwise the claim would be lost at the
+# next boot, which would come back with an empty root password. Dropbear does
+# not run in that case either; this keeps the claim safe if it is ever
+# started by hand. Nothing is created or printed. An unreadable mount table
+# counts as "not mounted".
+data_is_mounted() {
+	while read -r _id _parent _majmin _root mountpoint _rest; do
+		[ "$mountpoint" = "$DEVCTL_SSH_DATA_DIR" ] && return 0
+	done 2>/dev/null < "$DEVCTL_SSH_MOUNTINFO"
+	return 1
+}
+data_is_mounted || exit 0
+
+[ -e "$DEVCTL_SSH_AUTH_KEYS" ] && exit 0
+mkdir "$DEVCTL_SSH_LOCK_DIR" 2>/dev/null || exit 0 # another session is already claiming
+
+TMPDIR="${DEVCTL_SSH_TMP_BASE}/devctl-ssh-claim.$$"
+
+# Release the lock and scrub the tmp keydir on every exit path -- normal
+# completion, one of the failure exits below, or a caught signal (e.g.
+# SIGHUP from a dropped SSH session) -- so a later login attempt can retry
+# instead of being silently blocked until reboot. This can't help against
+# SIGKILL or power loss (no process can trap those), but /run is tmpfs, so
+# those cases self-heal on the next reboot anyway.
+cleanup() {
+	rm -rf "$TMPDIR" "$DEVCTL_SSH_LOCK_DIR"
+}
+trap cleanup EXIT
+trap 'cleanup; exit 1' HUP INT TERM
+
+mkdir -p -m 0700 "$TMPDIR" || exit 1
+
+dropbearkey -t ed25519 -f "$TMPDIR/id_ed25519.dropbear" >/dev/null || exit 1
+
+PUBKEY=$(dropbearkey -y -f "$TMPDIR/id_ed25519.dropbear" | grep '^ssh-')
+[ -n "$PUBKEY" ] || exit 1
+
+dropbearconvert dropbear openssh \
+	"$TMPDIR/id_ed25519.dropbear" "$TMPDIR/id_ed25519.openssh" || exit 1
+[ -s "$TMPDIR/id_ed25519.openssh" ] || exit 1
+
+# Only now that both key halves are confirmed good do we grant access --
+# writing authorized_keys any earlier risks a permanent lockout (a key
+# accepted for login whose private half was never successfully generated
+# or shown). Each step is checked, too: e.g. if /root's overlay mount
+# (devctl-overlayfs-root) hasn't finished mounting yet when a login races in
+# at boot, mkdir/printf/chmod here can all fail -- and printing the "only
+# time this key will be shown" banner and disabling password auth anyway
+# would be a silent total lockout (key never installed, password auth
+# gone). Fail loudly and let the lock/trap allow a retry instead.
+mkdir -p -m 0700 "$DEVCTL_SSH_SSH_DIR" || exit 1
+printf '%s\n' "$PUBKEY" > "$DEVCTL_SSH_AUTH_KEYS" || exit 1
+[ -s "$DEVCTL_SSH_AUTH_KEYS" ] || exit 1
+chmod 0600 "$DEVCTL_SSH_AUTH_KEYS" || exit 1
+
+cat <<'EOF'
+=====================================================================
+ This is the ONLY time this key will be shown. Save it now, e.g.:
+   1) copy the block below into a local file "devctl-<device>-id_ed25519"
+   2) chmod 600 devctl-<device>-id_ed25519
+   3) ssh -i devctl-<device>-id_ed25519 root@<device>.local
+ Password login is now disabled for this device.
+=====================================================================
+EOF
+cat "$TMPDIR/id_ed25519.openssh"
+echo "====================================================================="
+
+# Same-boot safety net only -- /var/log is volatile tmpfs, gone on reboot.
+logger -t devctl-ssh-bootstrap "device claimed; private key shown above and discarded" 2>/dev/null || true
+
+# Anchored to the actual assignment line -- an unanchored search would
+# false-positive on the substring "-s" appearing in this file's own
+# comments (and in "devctl-ssh-bootstrap"), permanently skipping this edit and
+# leaving password auth silently enabled forever.
+if ! grep -q -- '^DROPBEAR_EXTRA_ARGS=.*-s' "$DEVCTL_SSH_DROPBEAR_DEFAULT" 2>/dev/null; then
+	sed -i 's/^DROPBEAR_EXTRA_ARGS="\(.*\)"/DROPBEAR_EXTRA_ARGS="\1 -s"/' \
+		"$DEVCTL_SSH_DROPBEAR_DEFAULT" 2>/dev/null
+fi
+# The claim itself already succeeded above (authorized_keys is installed),
+# so this isn't a hard failure -- but don't let the earlier banner's "password
+# login is now disabled" claim go unverified. If e.g. /etc is unwritable this
+# late in boot, the sed silently no-ops; log it so it's at least observable,
+# since every later login will now short-circuit at the top-of-script guard
+# and never retry this edit.
+grep -q -- '^DROPBEAR_EXTRA_ARGS=.*-s' "$DEVCTL_SSH_DROPBEAR_DEFAULT" 2>/dev/null || \
+	logger -t devctl-ssh-bootstrap "WARNING: failed to disable dropbear password auth after claim" 2>/dev/null || true
+# No dropbear restart needed: dropbear@.service is per-connection
+# (Accept=yes) and re-reads /etc/default/dropbear via EnvironmentFile= on
+# every new connection, so the next login attempt is already key-only.
