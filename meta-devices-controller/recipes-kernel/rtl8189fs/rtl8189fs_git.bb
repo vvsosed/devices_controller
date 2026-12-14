@@ -26,8 +26,9 @@ EXTRA_OEMAKE += "KSRC=${STAGING_KERNEL_DIR} CONFIG_RTL8189FS=m"
 
 # The Makefile runs bc to check for gcc 4.9 or later before it adds
 # -Wno-date-time, which core/rtw_debug.c (__DATE__, __TIME__) needs against
-# the kernel's -Werror=date-time. bc is not a host tool. make-mod-scripts
-# (module-base) also brings bc-native today; this recipe names what it uses.
+# the kernel's -Werror=date-time. bc is not a host tool. A build without this
+# line still found bc-native in the sysroot, through module-base's own
+# dependencies; this recipe names what it uses.
 DEPENDS += "bc-native"
 
 # The Makefile has no modules_install target.
