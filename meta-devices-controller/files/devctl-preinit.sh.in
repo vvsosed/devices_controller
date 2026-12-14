@@ -1,0 +1,59 @@
+#!/bin/sh
+# devctl-preinit
+#
+# Runs as PID 1 from the read-only root file system, before systemd, with
+# only what the kernel provides (devtmpfs on /dev). Prepares and mounts the
+# partition named "data" on DATA (below) and the /etc overlay on it, then
+# starts the real init. If any of that fails, the boot goes on degraded:
+# nothing is mounted on DATA, so that the rule "DATA is a mount point if and
+# only if persistent storage works" holds, and the console says so.
+#
+# A PID 1 that exits panics the kernel, so every path, including every
+# failure, ends at the exec at the bottom: no set -e, no set -u, no exit, and
+# no command whose failure stops the shell.
+#
+# Made by oe-core's overlayfs-etc class (OVERLAYFS_ETC_INIT_TEMPLATE) with
+# Python str.format: placeholders are written in single braces, and a literal
+# brace would have to be doubled. Overlay options as in oe-core's
+# meta/files/overlayfs-etc-preinit.sh.in. Host tests:
+# meta-devices-controller/files/tests/test-devctl-preinit.sh
+
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+export PATH
+LIBEXEC=/usr/libexec/devctl
+CONSOLE=/dev/console
+
+DATA={OVERLAYFS_ETC_MOUNT_POINT}
+UPPER_DIR=$DATA/overlay-etc/upper
+WORK_DIR=$DATA/overlay-etc/work
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+
+data_ok=no
+dev=$($LIBEXEC/devctl-slot partition data)
+if $LIBEXEC/data-prepare "$dev" "$DATA"; then
+	if mkdir -p "$UPPER_DIR" "$WORK_DIR" &&
+		mount -n -t overlay \
+			-o upperdir="$UPPER_DIR" \
+			-o lowerdir=/etc \
+			-o workdir="$WORK_DIR" \
+			-o index=off,xino=off,redirect_dir=off,metacopy=off \
+			"$UPPER_DIR" /etc; then
+		data_ok=yes
+	else
+		# /data without the /etc overlay would leave the image's /etc (empty
+		# root password, no claimed key) in charge while /data looks healthy.
+		echo "devctl-preinit: cannot mount the /etc overlay; unmounting $DATA"
+		umount "$DATA" || umount -l "$DATA"
+	fi
+fi
+
+if [ "$data_ok" != yes ]; then
+	echo "DEVCTL: /data is not available - DEGRADED BOOT: nothing persists, SSH is off. Recover from this console." > "$CONSOLE"
+fi
+
+umount /sys
+umount /proc
+
+exec {SBIN_INIT_NAME} "$@"

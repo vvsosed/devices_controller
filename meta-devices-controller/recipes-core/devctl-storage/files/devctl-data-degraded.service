@@ -1,0 +1,15 @@
+# Says on the console and in the journal that this boot is degraded: the
+# pre-init (devctl-preinit) mounts /data only when persistent storage works,
+# so /data that is not a mount point means nothing persists. Units that must
+# not run in a degraded boot use ConditionPathIsMountPoint=/data.
+[Unit]
+Description=Report a degraded boot: /data is not available
+ConditionPathIsMountPoint=!/data
+
+[Service]
+Type=oneshot
+ExecStart=/bin/echo "DEVCTL: /data is not available - DEGRADED BOOT: nothing persists, SSH is off. Recover from this console."
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

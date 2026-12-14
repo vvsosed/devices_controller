@@ -9,13 +9,13 @@ Nothing in this runbook has been run on the board yet. "Must see" says what the
 design expects; "Result" is for what you actually saw.
 
 Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
-(sections 8.2, 8.5 and 9), plan `docs/superpowers/plans/2026-12-13-base-firmware.md`.
+(sections 8.2, 8.4, 8.5 and 9), plan `docs/superpowers/plans/2026-12-13-base-firmware.md`.
 
 | Stage | Proves | Hardware gate |
 |---|---|---|
 | 0 | The SoC is an H5 | 1 |
 | 1 | U-Boot boots from SPI flash and sees the SSD | 1 |
-| 2 | U-Boot provisions the SSD (part 1) and the board boots from it (part 2, added by a later task) | 2 |
+| 2 | U-Boot provisions the SSD (part 1) and the board boots from it (part 2) | 2 |
 | 3 to 4 | (added by later tasks) | 3 to 4 |
 
 ---
@@ -311,10 +311,11 @@ warning. `printenv` shows `devctl_slot=A`.
 
 ## Stage 2: provisioning the SSD, and booting from it
 
-Part 1 (this part) partitions and fills the SSD from the U-Boot prompt, over
+Part 1 (2.1 to 2.6) partitions and fills the SSD from the U-Boot prompt, over
 the serial line and over the network, checks that wrong input writes nothing,
-and updates U-Boot from the prompt. Part 2, the first boot from the SSD, is
-added by a later task.
+and updates U-Boot from the prompt. Part 2 (2.7 to 2.15) boots Linux from the
+SSD: the first boot, the data partition and the writable overlays, the boot
+that goes on without them, and a run under load.
 
 **Files.** Besides `u-boot-sunxi-with-spl.bin` (see "File" under "Before you
 start"), this stage needs the root filesystem image, which
@@ -540,6 +541,340 @@ U-Boot starts as before, with no `bad CRC` warning, and
 
 ---
 
+## Stage 2, part 2: booting from the SSD
+
+**Before you start.** The SSD was provisioned in 2.2 or 2.3 with this
+build's image and is the only USB storage device attached, unless a step
+says otherwise. picocom runs at 115200. In this part, do **not** press a key
+at the U-Boot countdown unless a step says so: U-Boot then boots the SSD by
+itself.
+
+**Logging in.** At the prompt that ends in `login:`, type `root` and press
+Enter. The development image has no root password, so no password is asked
+for. Commands below that start with `#` are typed at the Linux shell
+(without the `#`).
+
+**What the first seconds look like.** Before systemd starts, a small script
+(the pre-init) finds the partition named `data` on the disk Linux booted
+from, creates its filesystem if it is blank, mounts it on `/data`, and puts
+the writable `/etc` on it. If any of that fails, it prints
+
+```
+DEVCTL: /data is not available - DEGRADED BOOT: nothing persists, SSH is off. Recover from this console.
+```
+
+and the boot goes on without `/data` (a "degraded boot"). Only 2.13 expects
+that line; anywhere else it is a fault.
+
+### 2.7 First boot from the SSD
+
+**Do.** Power-cycle the board. Do not press a key.
+
+**Must see** on the console, in this order:
+
+- U-Boot: `Hit any key to stop autoboot`, USB starting, a line
+  `<n> bytes read in ...` (the kernel file read from the SSD), and
+  `Starting kernel ...`.
+- Kernel messages, then this line once (`X` is a letter, the `3` is the
+  `data` partition):
+  `data-prepare: /dev/sdX3 is blank: creating the filesystem`.
+  A few seconds of silence may follow while the filesystem is created.
+- **No** line starting with `DEVCTL: /data is not available`.
+- systemd's start-up messages, then the login prompt.
+
+Log in, then:
+
+```
+# cat /proc/cmdline
+# mountpoint /data
+# grep -e ' /data ' -e ' /etc ' -e ' /root ' /proc/mounts
+# systemctl --failed
+```
+
+**Must see**
+
+- `/proc/cmdline` holds `root=PARTUUID=<guid>`, where `<guid>` is the
+  `rootfs_a` GUID you copied in 2.3 (2.2 if you skipped 2.3; upper or lower
+  case does not matter), and `devctl.slot=A`, `rootfstype=squashfs`, `ro`,
+  `rootwait`.
+- `/data is a mountpoint`.
+- Three lines from `/proc/mounts`:
+  `/dev/sdX3 /data ext4 rw,...`,
+  `/data/overlay-etc/upper /etc overlay rw,...` and
+  `overlay /root overlay rw,...`.
+
+**Record.** The output of `systemctl --failed`. It is expected to say
+`0 loaded units listed.` If it lists a unit, run
+`systemctl status <unit> --no-pager` for each one and copy the output: it
+does not stop this stage, but the builder needs it.
+
+**Result:** ______________ (`/proc/cmdline`: ______________;
+failed units: ______________)
+
+### 2.8 SPI flash and U-Boot environment seen from Linux
+
+The environment tools on Linux (`fw_printenv`, `fw_setenv`) use
+`/etc/fw_env.config`, which assumes 4 KiB flash sectors.
+
+**Commands**
+
+```
+# cat /sys/class/mtd/mtd0/name
+# cat /sys/class/mtd/mtd0/size
+# cat /sys/class/mtd/mtd0/erasesize
+# fw_printenv devctl_slot upgrade_available bootcount
+```
+
+**Must see**
+
+- `size` is `2097152`.
+- `erasesize` is `4096`. **If it is anything else, stop here and report it,
+  with the three values. Do not run `fw_setenv`** or anything that writes
+  the environment from Linux: the configuration would not match the flash.
+- `fw_printenv` prints `devctl_slot=A`, `upgrade_available=0` and
+  `bootcount=0`, and no error message.
+
+**Result:** name ______________ size ______________ erasesize ______________
+fw_printenv ______________
+
+### 2.9 Read-only root, writable /data, /etc and /root
+
+**Commands**
+
+```
+# touch /x
+# date > /data/devctl-test
+# date > /etc/devctl-test
+# date > /root/devctl-test
+# cat /data/devctl-test /etc/devctl-test /root/devctl-test
+# sync
+```
+
+**Must see.** `touch: /x: Read-only file system` (the root filesystem is
+read-only). The three `date > ...` commands print nothing, and `cat` prints
+three dates and times (they may differ by a second; the board has no
+battery-backed clock, so the date itself may be wrong). Write them down:
+2.10 looks for them.
+
+**Result:** ______________ (times written: ______________)
+
+### 2.10 Second boot: nothing formatted, files kept
+
+**Do.** `# reboot`. Do not press a key at the countdown. Log in again.
+
+**Must see** on the console: **no** `is blank: creating the filesystem` line
+this time, and no `DEVCTL: /data is not available` line. Instead it shows
+`data-prepare: e2fsck -p /dev/sdX3 exited with <n>`: the filesystem was
+checked, not created. Record `<n>`; `0` is expected, `1` means the check
+repaired something.
+
+Then:
+
+```
+# mountpoint /data
+# cat /data/devctl-test /etc/devctl-test /root/devctl-test
+```
+
+**Must see.** `/data is a mountpoint`, and the three files hold the times
+you wrote down in 2.9.
+
+**Result:** ______________ (e2fsck exit code: ______)
+
+### 2.11 The USB bridge, and whether it uses UAS
+
+The image has no `lsusb`; the same information is in sysfs and in the
+kernel log.
+
+**Commands**
+
+```
+# grep -H . /sys/bus/usb/devices/*/idVendor /sys/bus/usb/devices/*/idProduct /sys/bus/usb/devices/*/product
+# ls /sys/bus/usb/drivers/uas/ /sys/bus/usb/drivers/usb-storage/
+# dmesg | grep -i -e 'usb ' -e 'uas' -e 'usb-storage' -e 'scsi' -e ' sd ' -e 'error' -e 'reset'
+```
+
+**Record**
+
+- The SSD bridge's vendor and product ID (the `idVendor` and `idProduct`
+  files of the same device directory; its `product` names it). It should be
+  the ID you recorded in 1.4. ______________ : ______________
+- Whether it uses UAS: an entry such as `1-1:1.0` under `drivers/uas/`, and
+  `scsi host0: uas` in the log, mean yes; an entry under
+  `drivers/usb-storage/` and `scsi host0: usb-storage` mean no.
+  UAS: yes / no
+- Any `error`, `reset` or `I/O error` line about the disk: copy it.
+
+**If the disk misbehaves** (such lines appear, the boot stalls on the disk,
+or later steps show disk errors), turn UAS off for this bridge and repeat
+2.10 and this step. Power-cycle, press a key at the countdown, and at the
+U-Boot prompt, with the IDs recorded above in place of `<vid>` and `<pid>`
+(four hex digits each, no `0x`):
+
+```
+setenv devctl_extra_args usb-storage.quirks=<vid>:<pid>:u
+saveenv
+boot
+```
+
+After the boot, `cat /proc/cmdline` must end in that setting, and the
+bridge must now be listed under `drivers/usb-storage/`.
+
+**Result:** ______________ (quirk set: no / yes, value: ______________)
+
+### 2.12 Re-provisioning starts /data again
+
+**Do.** Power-cycle the board and press a key at the countdown. Provision
+again as in 2.3 (or 2.2): `setenv serverip <pc-address>` and
+`run provision_ssd_net`, then `ERASE`. When it has finished, type `boot`.
+
+**Must see**
+
+- On the console, the first-boot line again:
+  `data-prepare: /dev/sdX3 is blank: creating the filesystem`.
+- After logging in:
+
+  ```
+  # mountpoint /data
+  # ls /data/devctl-test /etc/devctl-test /root/devctl-test
+  ```
+
+  `/data is a mountpoint`, and `ls` reports
+  `No such file or directory` for all three files: what was kept on `data`
+  before is gone.
+
+**Result:** ______________
+
+### 2.13 Unusable data partition: the boot goes on degraded
+
+This step damages the `data` partition on purpose and checks that the board
+still boots to a login, without formatting it.
+
+**Do.** Logged in after 2.12:
+
+```
+# dev=$(/usr/libexec/devctl/devctl-slot partition data); echo "$dev"
+```
+
+It must print a device ending in `3`, for example `/dev/sda3`. If it prints
+nothing or an error, stop and report it. Then overwrite the first 4 MiB of
+that partition with random bytes and restart at once, without unmounting
+anything (so nothing writes the filesystem's own data back afterwards):
+
+```
+# dd if=/dev/urandom of="$dev" bs=1M count=4
+# sync
+# echo b > /proc/sysrq-trigger
+```
+
+The board restarts immediately. Do not press a key at the countdown.
+
+**Must see** on the console:
+
+- **No** `is blank: creating the filesystem` line: the partition is not
+  blank, so it must never be formatted.
+- `data-prepare: e2fsck -p /dev/sdX3 exited with <n>`, with `<n>` not `0`,
+  then `data-prepare: cannot mount /dev/sdX3 on /data`.
+- The line
+  `DEVCTL: /data is not available - DEGRADED BOOT: nothing persists, SSH is off. Recover from this console.`,
+  once from the pre-init and once more when systemd has started.
+- The login prompt. Log in as usual.
+
+Then:
+
+```
+# mountpoint /data
+# ls -A /data
+# systemctl status root.mount --no-pager
+# systemctl --failed
+```
+
+**Must see**
+
+- `/data is not a mountpoint`.
+- `ls -A /data` prints nothing: nothing was created there.
+- `root.mount` (the writable `/root`) is `inactive (dead)` with a line
+  `ConditionPathIsMountPoint=/data was not met`: it was skipped, not failed.
+- `systemctl --failed` does not list `root.mount` or
+  `devctl-overlayfs-root-overlays.service`. Copy anything it does list.
+
+**Recover.** Make the partition blank again so that the next boot creates a
+new filesystem, then reboot (this is a new login, so look the device up
+again; it must print the same device ending in `3`):
+
+```
+# dev=$(/usr/libexec/devctl/devctl-slot partition data); echo "$dev"
+# dd if=/dev/zero of="$dev" bs=1M count=16
+# sync
+# reboot
+```
+
+**Must see** after the reboot: the first-boot line
+`data-prepare: /dev/sdX3 is blank: creating the filesystem`, no `DEVCTL:`
+line, and after logging in `mountpoint /data` says `/data is a mountpoint`.
+
+**Result:** ______________ (e2fsck exit code: ______; recovered: yes / no)
+
+### 2.14 A second USB drive does not change the boot disk
+
+**Do.** Logged in after 2.13, note the `root=PARTUUID=...` value that
+`# cat /proc/cmdline` shows: it names the SSD's `rootfs_a`. Then plug a USB
+stick (any content, not provisioned with this firmware) into a free USB
+port, `# reboot`, and do not press a key.
+
+**Must see.** The board boots to the login prompt as in 2.10, with no
+`DEVCTL:` line. Then:
+
+```
+# cat /proc/cmdline
+# /usr/libexec/devctl/devctl-slot rootdev
+# grep ' /data ' /proc/mounts
+```
+
+`root=PARTUUID=` has the same value as before the stick was added.
+`devctl-slot rootdev` prints a device ending in `1`, and the `/data` line
+names the device with the same letter ending in `3` (both on the SSD; the
+letter itself may differ from earlier boots).
+
+Unplug the stick afterwards.
+
+**Result:** ______________
+
+### 2.15 Thirty minutes under load
+
+**Do.** Logged in, note the temperatures at rest, then start load on all four
+CPU cores and on the SSD:
+
+```
+# cat /sys/class/thermal/thermal_zone*/temp
+# for i in 1 2 3 4; do (while :; do :; done) & done
+# (while :; do dd if=/dev/zero of=/data/load bs=1M count=256 2>/dev/null; sync; rm -f /data/load; done) &
+```
+
+Leave it for 30 minutes, watching the console from time to time. Then:
+
+```
+# cat /sys/class/thermal/thermal_zone*/temp
+# uptime
+# dmesg | grep -i -e 'error' -e 'reset' -e 'disconnect' -e 'voltage' -e 'thermal'
+# kill $(jobs -p)
+# rm -f /data/load
+```
+
+(If `kill` leaves anything running, `reboot` stops it all.)
+
+The temperatures are in thousandths of a degree Celsius (`45123` is
+45.1 °C).
+
+**Must see.** The board did not restart (`uptime` shows more than 30
+minutes), and the console and the `dmesg` lines show no USB disconnect, disk
+reset or I/O error. A restart, a disconnect or a disk error under load
+points to the power supply (under-voltage): record it and report it.
+
+**Result:** temperatures at rest ______________ after 30 minutes
+______________ ; `uptime` ______________ ; errors ______________
+
+---
+
 ## Gate 2 summary
 
 | Step | Result |
@@ -550,3 +885,12 @@ U-Boot starts as before, with no `bad CRC` warning, and
 | 2.4 Wrong word, cancelled transfer, wrong file, two drives: nothing written | |
 | 2.5 U-Boot updated from the prompt, environment kept | |
 | 2.6 U-Boot update refuses the `.squashfs` | |
+| 2.7 First boot: `data` created, login, `/data`, `/etc`, `/root` mounted (failed units) | |
+| 2.8 mtd0 size and erasesize, `fw_printenv` | |
+| 2.9 Root read-only; `/data`, `/etc`, `/root` writable | |
+| 2.10 Second boot: nothing formatted, files kept | |
+| 2.11 USB bridge ID, UAS yes/no, quirk needed | |
+| 2.12 Re-provisioning empties `/data` | |
+| 2.13 Damaged `data`: degraded boot, nothing formatted, login works; recovered | |
+| 2.14 Second USB drive: same boot disk | |
+| 2.15 30 minutes under load: no restart (temperatures) | |
