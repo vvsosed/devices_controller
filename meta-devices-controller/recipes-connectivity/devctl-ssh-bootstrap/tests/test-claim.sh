@@ -77,6 +77,13 @@ echo "$*" >> "$DEVCTL_SSH_TEST_LOGGER_CAPTURE"
 FAKE
 chmod +x "$FAKEBIN/logger"
 
+cat > "$FAKEBIN/sync" <<'FAKE'
+#!/bin/sh
+# No real flush on the host; tests that care install their own sync stub.
+exit 0
+FAKE
+chmod +x "$FAKEBIN/sync"
+
 fresh_env() {
 	rm -rf "$WORK/rootfs" "$WORK/run" "$WORK/etc"
 	mkdir -p "$WORK/rootfs" "$WORK/run" "$WORK/etc"
@@ -323,11 +330,21 @@ check "unquoted first line: file untouched" 'DROPBEAR_EXTRA_ARGS=-B' "$(cat "$DE
 fresh_env
 printf 'DROPBEAR_EXTRA_ARGS="" # note\n' > "$DEVCTL_SSH_DROPBEAR_DEFAULT"
 preflight_fails "trailing text after the closing quote"
+# The pre-flight really writes a probe file: BusyBox test -w is always true for
+# root, so only a directory that refuses the write can show it. The cases below
+# need a non-root user and are skipped, visibly, when the tests run as root.
 if [ "$(id -u)" != 0 ]; then
 	fresh_env
-	chmod 0444 "$DEVCTL_SSH_DROPBEAR_DEFAULT"
-	preflight_fails "arguments file not writable"
-	chmod 0644 "$DEVCTL_SSH_DROPBEAR_DEFAULT"
+	chmod 0555 "$WORK/etc"
+	preflight_fails "directory of the arguments file not writable"
+	chmod 0755 "$WORK/etc"
+	fresh_env
+	mkdir -p "$DEVCTL_SSH_SSH_DIR"
+	chmod 0500 "$DEVCTL_SSH_SSH_DIR"
+	preflight_fails ".ssh directory not writable"
+	chmod 0700 "$DEVCTL_SSH_SSH_DIR"
+else
+	echo "SKIP - read-only directory pre-flight cases: running as root, the mode bits do not apply"
 fi
 
 # --- Test 13: the edit fails after the pre-flight passed: key rolled back --
@@ -455,7 +472,7 @@ echo "ssh-ed25519 AAAAhandmade" > "$DEVCTL_SSH_AUTH_KEYS"
 run_claim "$(stubdir none)"
 check "key without -s: exits zero" "0" "$RC"
 check_contains "key without -s: warning on stderr" "$ERR" "password login is still ON"
-check_contains "key without -s: warning says how to turn it off" "$ERR" "-s"
+check_contains "key without -s: warning says how to turn it off" "$ERR" "Add -s to DROPBEAR_EXTRA_ARGS"
 check "key without -s: key file untouched" "ssh-ed25519 AAAAhandmade" "$(cat "$DEVCTL_SSH_AUTH_KEYS")"
 check "key without -s: arguments file untouched" 'DROPBEAR_EXTRA_ARGS=""' "$(cat "$DEVCTL_SSH_DROPBEAR_DEFAULT")"
 check "key without -s: nothing on stdout" "" "$OUT"
@@ -508,6 +525,238 @@ esac
 rm -f "$DEVCTL_SSH_MOUNTINFO"
 "$SCRIPT" >/dev/null 2>&1 || true
 check "no mount table: no authorized_keys" "0" "$([ -e "$DEVCTL_SSH_AUTH_KEYS" ] && echo 1 || echo 0)"
+
+# =============================== Fix round 2 ===============================
+
+# --- Test 21: the roll-back and a second session cannot lose each other's key
+# A: its session drops (HUP) before the edit, so it rolls back. B passed the
+# "no key yet" look before A's key was moved into place and takes the lock
+# only after A let go of it. Stubs only add waits (bounded: nothing can hang).
+RACEFAKE="$WORK/racefake"
+rm -rf "$RACEFAKE"; mkdir -p "$RACEFAKE"
+cat > "$RACEFAKE/dropbearkey" <<'FAKE'
+#!/bin/sh
+# Each claim gets its own public key, named after its temporary directory.
+if [ "$1" = "-t" ]; then touch "$4"; else
+	echo "Public key portion is:"
+	echo "ssh-ed25519 AAAAkey-$(basename "$(dirname "$3")")"
+fi
+FAKE
+chmod +x "$RACEFAKE/dropbearkey"
+REAL_RM=$(command -v rm)
+REAL_MKDIR=$(command -v mkdir)
+
+race_stubs() {
+	# race_stubs <hup: 1 when A's session drops before the edit>
+	rm -rf "$WORK/stubA" "$WORK/stubB" "$WORK/mark"
+	mkdir -p "$WORK/stubA" "$WORK/stubB" "$WORK/mark"
+	cat > "$WORK/stubA/mv" <<FAKE
+#!/bin/sh
+i=0; while [ ! -e "$WORK/mark/B_checked" ] && [ \$i -lt 100 ]; do sleep 0.1; i=\$((i+1)); done
+exec $REAL_MV "\$@"
+FAKE
+	if [ "$1" = 1 ]; then
+		printf '#!/bin/sh\nkill -HUP $PPID\nexit 0\n' > "$WORK/stubA/sed"
+		# Slow clean-up: waits (at most 2 s) for B to have moved its key into place.
+		cat > "$WORK/stubA/rm" <<FAKE
+#!/bin/sh
+case "\$*" in *"/.authorized_keys."*)
+	i=0; while [ ! -e "$WORK/mark/B_installed" ] && [ \$i -lt 20 ]; do sleep 0.1; i=\$((i+1)); done ;;
+esac
+exec $REAL_RM "\$@"
+FAKE
+	fi
+	# B stalls between its look at the key file and taking the lock, until the lock is free.
+	cat > "$WORK/stubB/mkdir" <<FAKE
+#!/bin/sh
+if [ \$# -eq 1 ] && [ "\$1" = "$DEVCTL_SSH_LOCK_DIR" ]; then
+	touch "$WORK/mark/B_checked"
+	i=0; while [ -e "\$1" ] && [ \$i -lt 100 ]; do sleep 0.1; i=\$((i+1)); done
+fi
+exec $REAL_MKDIR "\$@"
+FAKE
+	cat > "$WORK/stubB/mv" <<FAKE
+#!/bin/sh
+$REAL_MV "\$@" || exit 1
+touch "$WORK/mark/B_installed"
+sleep 1
+FAKE
+	chmod +x "$WORK"/stubA/* "$WORK"/stubB/*
+}
+
+race_run() {
+	PATH="$WORK/stubA:$RACEFAKE:$PATH" "$SCRIPT" >"$WORK/A.out" 2>"$WORK/A.err" &
+	RA=$!
+	i=0
+	while [ ! -d "$DEVCTL_SSH_LOCK_DIR" ] && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+	PATH="$WORK/stubB:$RACEFAKE:$PATH" "$SCRIPT" >"$WORK/B.out" 2>"$WORK/B.err" &
+	RB=$!
+	RCA=0; wait "$RA" || RCA=$?
+	RCB=0; wait "$RB" || RCB=$?
+}
+
+fresh_env
+race_stubs 1
+race_run
+if [ "$(has_s)" = 1 ]; then
+	check "race, A rolled back: -s is never present without a key" "1" "$(exists "$DEVCTL_SSH_AUTH_KEYS")"
+else
+	check "race, A rolled back: -s is never present without a key" "ok" "ok"
+fi
+check "race, A rolled back: A exits non-zero" "1" "$([ "$RCA" -ne 0 ] && echo 1 || echo 0)"
+check "race, A rolled back: B claims with its own key" \
+	"ssh-ed25519 AAAAkey-devctl-ssh-claim.$RB" "$(cat "$DEVCTL_SSH_AUTH_KEYS" 2>/dev/null || true)"
+check "race, A rolled back: B turned password login off" "1" "$(has_s)"
+check "race, A rolled back: nothing left behind" "0" "$(residue)"
+
+# A completes; B (which passed its first look before A's key existed) takes the
+# lock afterwards and must find A's key, not make a second one.
+fresh_env
+race_stubs 0
+race_run
+check "race, A completes: A exits zero" "0" "$RCA"
+check "race, A completes: the first key is still the one installed" \
+	"ssh-ed25519 AAAAkey-devctl-ssh-claim.$RA" "$(cat "$DEVCTL_SSH_AUTH_KEYS")"
+check "race, A completes: B shows no key" "" "$(cat "$WORK/B.out")"
+check "race, A completes: B exits zero" "0" "$RCB"
+check "race, A completes: password login is off" "1" "$(has_s)"
+check "race, A completes: nothing left behind" "0" "$(residue)"
+
+# --- Test 22: the lock is still held when the roll-back removes the key -----
+fresh_env
+S=$(stubdir lockrec)
+printf '#!/bin/sh\nkill -HUP $PPID\nexit 0\n' > "$S/sed"
+cat > "$S/rm" <<FAKE
+#!/bin/sh
+case "\$*" in
+*"/.authorized_keys."*) ;;
+*authorized_keys*) [ -d "$DEVCTL_SSH_LOCK_DIR" ] && echo lock=held >> "$WORK/rm.rec" || echo lock=free >> "$WORK/rm.rec" ;;
+esac
+exec $REAL_RM "\$@"
+FAKE
+chmod +x "$S/sed" "$S/rm"
+rm -f "$WORK/rm.rec"
+run_claim "$S"
+check "roll-back removes the key while the lock is held" "lock=held" "$(cat "$WORK/rm.rec" 2>/dev/null || echo none)"
+check "roll-back: the lock is gone afterwards" "0" "$(exists "$DEVCTL_SSH_LOCK_DIR")"
+
+# --- Test 23: clean-up runs once on a signal, and says which state it left --
+fresh_env
+S=$(stubdir once)
+cat > "$S/cat" <<FAKE
+#!/bin/sh
+case "\$1" in
+*.openssh) kill -HUP \$PPID; exit 0 ;;
+esac
+exec $REAL_CAT "\$@"
+FAKE
+cat > "$S/rm" <<FAKE
+#!/bin/sh
+[ "\$1" = "-rf" ] && echo "\$*" >> "$WORK/rmrf.rec"
+exec $REAL_RM "\$@"
+FAKE
+chmod +x "$S/cat" "$S/rm"
+rm -f "$WORK/rmrf.rec"
+run_claim "$S"
+check "signal: clean-up ran once" "1" "$(wc -l < "$WORK/rmrf.rec")"
+check_contains "signal before the key was installed: says not claimed" "$ERR" "not claimed, the key shown is NOT valid, the next login tries again"
+
+fresh_env
+S=$(stubdir claimedmsg)
+cat > "$S/sed" <<FAKE
+#!/bin/sh
+$REAL_SED "\$@" || exit 1
+kill -HUP \$PPID
+exit 0
+FAKE
+chmod +x "$S/sed"
+run_claim "$S"
+check_contains "signal after -s was written: says claimed" "$ERR" "claimed: the key shown is valid and password login is off"
+
+# --- Test 24: the banner is true on every path ------------------------------
+fresh_env
+run_claim "$(stubdir none)"
+check_contains "banner: says a confirming line follows" "$OUT" "confirming line"
+case "$OUT" in
+*"NOT valid"*) check "banner: does not call the key invalid" "ok" "says NOT valid" ;;
+*) check "banner: does not call the key invalid" "ok" "ok" ;;
+esac
+
+# --- Test 25: sync twice, in the right places --------------------------------
+fresh_env
+S=$(stubdir sync)
+rm -f "$WORK/sync.rec" "$WORK/sync.count"
+cat > "$S/sync" <<FAKE
+#!/bin/sh
+n=\$(cat "$WORK/sync.count" 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n > "$WORK/sync.count"
+k=0; [ -s "$DEVCTL_SSH_AUTH_KEYS" ] && k=1
+s=0; grep -q -- ' -s' "$DEVCTL_SSH_DROPBEAR_DEFAULT" && s=1
+d=0; grep -q 'now disabled' "$WORK/out.sync" && d=1
+echo "sync\$n key=\$k s=\$s disabled-printed=\$d" >> "$WORK/sync.rec"
+exit 0
+FAKE
+chmod +x "$S/sync"
+RC=0; PATH="$S:$PATH" "$SCRIPT" >"$WORK/out.sync" 2>/dev/null || RC=$?
+check "sync: called twice, first with the key in place and no -s, then with -s" \
+	"sync1 key=1 s=0 disabled-printed=0 sync2 key=1 s=1 disabled-printed=0" "$(tr '\n' ' ' < "$WORK/sync.rec" | sed 's/ $//')"
+check "sync: 'now disabled' printed after the second" "1" "$(grep -c 'now disabled' "$WORK/out.sync")"
+
+fresh_env
+S=$(stubdir syncfail1)
+printf '#!/bin/sh\nexit 1\n' > "$S/sync"
+chmod +x "$S/sync"
+run_claim "$S"
+check "first sync fails: exits non-zero" "1" "$([ "$RC" -ne 0 ] && echo 1 || echo 0)"
+check "first sync fails: key rolled back" "0" "$(exists "$DEVCTL_SSH_AUTH_KEYS")"
+check "first sync fails: no -s" "0" "$(has_s)"
+check "first sync fails: nothing left behind" "0" "$(residue)"
+case "$OUT" in
+*"now disabled"*) check "first sync fails: no confirmation" "ok" "confirmed" ;;
+*) check "first sync fails: no confirmation" "ok" "ok" ;;
+esac
+
+fresh_env
+S=$(stubdir syncfail2)
+rm -f "$WORK/sync.count"
+cat > "$S/sync" <<FAKE
+#!/bin/sh
+n=\$(cat "$WORK/sync.count" 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n > "$WORK/sync.count"
+[ \$n -lt 2 ]
+FAKE
+chmod +x "$S/sync"
+run_claim "$S"
+check "second sync fails: exits non-zero" "1" "$([ "$RC" -ne 0 ] && echo 1 || echo 0)"
+check "second sync fails: key kept" "ssh-ed25519 AAAAstubkey stub@devctl-ssh-bootstrap" "$(cat "$DEVCTL_SSH_AUTH_KEYS")"
+check "second sync fails: -s stays" "1" "$(has_s)"
+check_contains "second sync fails: owner told to check" "$ERR" "check"
+case "$OUT" in
+*"now disabled"*) check "second sync fails: no confirmation" "ok" "confirmed" ;;
+*) check "second sync fails: no confirmation" "ok" "ok" ;;
+esac
+
+# --- Test 26: "-s present" means -s as a whole argument ----------------------
+fresh_env
+printf 'DROPBEAR_EXTRA_ARGS="-B -P /run/dropbear-sshd.pid"\n' > "$DEVCTL_SSH_DROPBEAR_DEFAULT"
+run_claim "$(stubdir none)"
+check "-s inside another argument: the claim adds -s" \
+	'DROPBEAR_EXTRA_ARGS="-B -P /run/dropbear-sshd.pid -s"' "$(cat "$DEVCTL_SSH_DROPBEAR_DEFAULT")"
+check "-s inside another argument: claimed" "0" "$RC"
+
+# Same for the warning at a later login: a key and no real -s.
+fresh_env
+mkdir -p "$DEVCTL_SSH_SSH_DIR"
+echo "ssh-ed25519 AAAAhandmade" > "$DEVCTL_SSH_AUTH_KEYS"
+printf 'DROPBEAR_EXTRA_ARGS="-P /run/dropbear-sshd.pid"\n' > "$DEVCTL_SSH_DROPBEAR_DEFAULT"
+run_claim "$(stubdir none)"
+check_contains "-s only inside another argument: later login warns" "$ERR" "password login is still ON"
+
+# Exactly one DROPBEAR_EXTRA_ARGS line is required.
+fresh_env
+printf 'DROPBEAR_EXTRA_ARGS=" -B"\nDROPBEAR_EXTRA_ARGS=" -B -w"\n' > "$DEVCTL_SSH_DROPBEAR_DEFAULT"
+preflight_fails "two DROPBEAR_EXTRA_ARGS lines"
+fresh_env
+printf '# no assignment here\nDROPBEAR_RSAKEY_DIR=/etc/dropbear\n' > "$DEVCTL_SSH_DROPBEAR_DEFAULT"
+preflight_fails "no DROPBEAR_EXTRA_ARGS line"
 
 echo "----"
 echo "$pass passed, $fail failed"

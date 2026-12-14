@@ -10,7 +10,9 @@
 # key AND -s is in DROPBEAR_EXTRA_ARGS) or unclaimed (this run left no
 # authorized_keys, no -s, no lock and no temporary files, so the next login
 # starts again with a new key). Never -s without a key: that locks SSH out.
-# Order: pre-flight, generate, print, install the key, add -s, verify, say so.
+# Order: pre-flight, generate, print, install the key, sync, add -s, sync,
+# verify, say so. The key file and the arguments file are decided about and
+# changed only while the lock is held; the lock is released last.
 #
 # The DEVCTL_SSH_* environment variables below are test seams; they default to
 # the real system paths and are only overridden by tests/test-claim.sh.
@@ -41,74 +43,141 @@ data_is_mounted() {
 }
 data_is_mounted || exit 0
 
-# args_state: 0 when -s is in the arguments (anchored to the assignment line:
-# an unanchored search would match "-s" in comments), 1 when the file is
-# readable and has no -s, 2 when it cannot be read.
+# args_state: reads the arguments file. 0 when -s is a whole argument inside
+# the quotes of the one DROPBEAR_EXTRA_ARGS line, 1 when it is not, 2 when the
+# file cannot be read or does not have exactly one DROPBEAR_EXTRA_ARGS= line in
+# the form DROPBEAR_EXTRA_ARGS="...". (Dropbear's unit reads the file with
+# EnvironmentFile=, where the last assignment wins; a single line leaves no
+# doubt which one counts. A substring search would also match "-s" inside
+# another argument, e.g. a file name.)
 args_state() {
-	grep -q -- '^DROPBEAR_EXTRA_ARGS=.*-s' "$ARGS" 2>/dev/null
-	case $? in
-	0) return 0 ;;
-	1) return 1 ;;
+	n=$(grep -c '^DROPBEAR_EXTRA_ARGS=' "$ARGS" 2>/dev/null)
+	[ $? -le 1 ] && [ "$n" = 1 ] || return 2
+	line=$(grep '^DROPBEAR_EXTRA_ARGS=' "$ARGS" 2>/dev/null) || return 2
+	case $line in
+	DROPBEAR_EXTRA_ARGS=\"*\") ;;
 	*) return 2 ;;
 	esac
+	value=${line#DROPBEAR_EXTRA_ARGS=\"}
+	value=$(printf ' %s ' "${value%\"}" | tr '\t' ' ')
+	case $value in
+	*" -s "*) return 0 ;;
+	esac
+	return 1
 }
 
-say() { echo "devctl-ssh-claim: $*" >&2; }
+# Messages go to stderr; a terminal that is gone must not disturb the caller.
+say() { { echo "devctl-ssh-claim: $*" >&3; } 3>&2 2>/dev/null || true; }
 
-# A key is installed. With -s in the arguments the device is claimed and
+# A key file exists. With -s in the arguments the device is claimed and
 # nothing is said. Without it, password login (empty root password) is still
 # on: say so at every login. Nothing is changed automatically: the key may be
 # one the owner installed by hand, and -s with a wrong key locks SSH out.
+report_existing_key() {
+	args_state
+	case $? in
+	0) ;;
+	1)
+		say "WARNING: an SSH key is installed but password login is still ON."
+		say "Add -s to DROPBEAR_EXTRA_ARGS in $ARGS to turn it off."
+		;;
+	*)
+		say "WARNING: an SSH key is installed, but $ARGS could not be read or has no single"
+		say "DROPBEAR_EXTRA_ARGS=\"...\" line: cannot tell whether password login is off."
+		;;
+	esac
+}
+
+# First look, without the lock, so that a claimed device leaves at once.
 if [ -e "$KEYS" ]; then
 	# A claim in progress in another session has just put the key there.
 	[ -e "$DEVCTL_SSH_LOCK_DIR" ] && exit 0
-	args_state || {
-		say "WARNING: an SSH key is installed but password login is still ON."
-		say "Add -s to DROPBEAR_EXTRA_ARGS in $ARGS to turn it off."
-	}
+	report_existing_key
 	exit 0
 fi
-mkdir "$DEVCTL_SSH_LOCK_DIR" 2>/dev/null || exit 0 # another session is already claiming
 
 TMPDIR="${DEVCTL_SSH_TMP_BASE}/devctl-ssh-claim.$$"
 KEYTMP="$DEVCTL_SSH_SSH_DIR/.authorized_keys.$$"
-INSTALLED=0
+LOCKED=0     # this process holds the lock
+INSTALLED=0  # this process moved its key into place
+SHOWN=0      # the private key has been (or is being) printed
+UNSURE=0     # the edit could not be confirmed
+DONE=0       # the confirming line was printed
+CLEANED=0
 
-# Runs on every exit path: normal end, failure exits, caught signals (e.g.
-# SIGHUP from a dropped SSH session). Releases the lock and removes the
-# temporary files, so a later login can retry. If this run installed the key
-# and -s is NOT in the arguments file (read now, not remembered), the key is
-# removed again: password login would stay on and the key shown is lost. Once
-# -s is in the file the key stays whatever happens next; if the file cannot
-# be read the key stays too (-s may be there, and removing the key then would
-# lock SSH out). SIGKILL and power loss cannot be trapped; /run is tmpfs, so
-# the lock and the private key vanish at the next boot.
+# Runs once, on every exit path: normal end, failure exits, caught signals
+# (e.g. SIGHUP from a dropped SSH session). Everything is decided and undone
+# while the lock is still held, and the lock goes last, so a second session
+# cannot take it in between and lose or be lost by this run's roll-back.
+# If this run installed the key and -s is NOT in the arguments file (read now,
+# not remembered), the key is removed again: password login would stay on and
+# the key shown is lost. Once -s is in the file the key stays whatever happens
+# next; if the file cannot be read the key stays too (-s may be there, and
+# removing the key then would lock SSH out). SIGKILL and power loss cannot be
+# trapped; /run is tmpfs, so the lock and the private key vanish at the next
+# boot.
 cleanup() {
-	rm -rf "$TMPDIR" "$DEVCTL_SSH_LOCK_DIR"
-	rm -f "$KEYTMP"
+	trap '' HUP INT TERM QUIT PIPE ALRM
+	[ "$CLEANED" = 1 ] && return 0
+	CLEANED=1
+	[ "$LOCKED" = 1 ] || return 0
 	if [ "$INSTALLED" = 1 ]; then
 		args_state
 		[ $? -eq 1 ] && rm -f "$KEYS"
 	fi
+	if [ "$SHOWN" = 1 ] && [ "$DONE" = 0 ]; then
+		if [ ! -e "$KEYS" ]; then
+			say "not claimed, the key shown is NOT valid, the next login tries again."
+		else
+			args_state
+			if [ $? -eq 0 ] && [ "$UNSURE" = 0 ]; then
+				say "claimed: the key shown is valid and password login is off."
+			else
+				say "the key shown is installed, but password login may still be on: check $ARGS."
+			fi
+		fi
+	fi
+	rm -f "$KEYTMP"
+	rm -rf "$TMPDIR"
+	rmdir "$DEVCTL_SSH_LOCK_DIR" 2>/dev/null
 	return 0
 }
 trap cleanup EXIT
 trap 'cleanup; exit 1' HUP INT TERM QUIT PIPE ALRM
 
+mkdir "$DEVCTL_SSH_LOCK_DIR" 2>/dev/null || exit 0 # another session is already claiming
+LOCKED=1
+
+# Look again, now that the lock is held: a claim that finished while this one
+# waited has installed its key. Never make a second key.
+if [ -e "$KEYS" ]; then
+	report_existing_key
+	exit 0
+fi
+
+# probe_dir <dir>: really create and remove a file there. (BusyBox test -w is
+# always true for root, so it cannot tell a read-only file system.)
+probe_dir() {
+	: > "$1/.devctl-probe.$$" 2>/dev/null || return 1
+	rm -f "$1/.devctl-probe.$$"
+}
+
 # Pre-flight: fail before a key is generated or shown if the two persistent
 # writes cannot work. E.g. /root's overlay (devctl-overlayfs-root) may not be
-# mounted yet when a login races in at boot, or /etc may be read-only.
-if ! { mkdir -p -m 0700 "$DEVCTL_SSH_SSH_DIR" 2>/dev/null \
-	&& [ -d "$DEVCTL_SSH_SSH_DIR" ] && [ -w "$DEVCTL_SSH_SSH_DIR" ]; }; then
+# mounted yet when a login races in at boot, or /etc may be read-only. The
+# edit replaces the arguments file (sed -i), so the directory must take a new
+# file, and the file must have exactly one DROPBEAR_EXTRA_ARGS="..." line.
+if ! { mkdir -p -m 0700 "$DEVCTL_SSH_SSH_DIR" 2>/dev/null && probe_dir "$DEVCTL_SSH_SSH_DIR"; }; then
 	say "cannot write to $DEVCTL_SSH_SSH_DIR; not claimed, will try again at the next login"
 	exit 1
 fi
-if [ ! -f "$ARGS" ] || [ ! -w "$ARGS" ] || [ ! -w "${ARGS%/*}" ]; then
-	say "cannot edit $ARGS (missing or not writable); not claimed"
+if [ ! -f "$ARGS" ] || ! probe_dir "${ARGS%/*}"; then
+	say "cannot edit $ARGS (missing, or its directory is not writable); not claimed"
 	exit 1
 fi
-if ! grep -q '^DROPBEAR_EXTRA_ARGS=".*"$' "$ARGS"; then
-	say "no line of the form DROPBEAR_EXTRA_ARGS=\"...\" in $ARGS; not claimed"
+args_state
+if [ $? -eq 2 ]; then
+	say "$ARGS must have exactly one line of the form DROPBEAR_EXTRA_ARGS=\"...\"; not claimed"
 	exit 1
 fi
 
@@ -125,8 +194,8 @@ dropbearconvert dropbear openssh \
 
 # The private key is shown before anything grants access, and the print is
 # checked: a key accepted for login whose private half the owner never saw
-# would be a lockout. The banner does not say that password login is off: that
-# is said at the very end, once the edit is verified.
+# would be a lockout. The banner says only what is true on every path; the
+# end of the claim, or the clean-up after an interruption, says the rest.
 print_key() {
 	cat <<'BANNER' || return 1
 =====================================================================
@@ -134,38 +203,49 @@ print_key() {
    1) copy the block below into a local file "devctl-<device>-id_ed25519"
    2) chmod 600 devctl-<device>-id_ed25519
    3) ssh -i devctl-<device>-id_ed25519 root@<device>.local
- Password login is turned off as the very last step; a line saying so
- follows the key. If you do not see that line, this key is NOT valid.
+ Password login is turned off as the very last step; a confirming line
+ follows the key. If it does not appear, the next login shows the state.
 =====================================================================
 BANNER
 	cat "$TMPDIR/id_ed25519.openssh" || return 1
 	echo "====================================================================="
 }
+SHOWN=1
 print_key || exit 1
 
 # Install the public key: temporary name in the same directory, checked, then
-# an atomic rename. INSTALLED is set first: rm of a key that is not there yet
-# is harmless, and a signal in between must still roll back.
+# an atomic rename, then flushed to disk (ext4 only forces data out before a
+# rename onto an existing file, and neither file exists in the overlay's upper
+# layer yet). INSTALLED is set first: rm of a key that is not there yet is
+# harmless, and a signal in between must still roll back.
 INSTALLED=1
 printf '%s\n' "$PUBKEY" > "$KEYTMP" || exit 1
 [ -s "$KEYTMP" ] || exit 1
 chmod 0600 "$KEYTMP" || exit 1
 mv "$KEYTMP" "$KEYS" || exit 1
+sync || {
+	say "could not flush the key to disk; not claimed"
+	exit 1
+}
 
-# Turn password login off, and verify by reading the file back.
-args_state || sed -i 's/^DROPBEAR_EXTRA_ARGS="\(.*\)"/DROPBEAR_EXTRA_ARGS="\1 -s"/' "$ARGS" 2>/dev/null
+# Turn password login off, flush, and verify by reading the file back.
+args_state
+[ $? -eq 1 ] && sed -i 's/^DROPBEAR_EXTRA_ARGS="\(.*\)"/DROPBEAR_EXTRA_ARGS="\1 -s"/' "$ARGS" 2>/dev/null
+sync || {
+	UNSURE=1
+	say "could not flush $ARGS to disk: check that password login is off."
+	exit 1
+}
 args_state
 case $? in
 0) ;;
 1)
-	rm -f "$KEYS"
 	say "the claim did not complete: -s could not be added to $ARGS."
-	say "The key shown above is NOT valid. The next SSH login will try again."
 	exit 1
 	;;
 *)
-	say "WARNING: could not read $ARGS to confirm that password login is off."
-	say "The key shown above is installed; check $ARGS."
+	UNSURE=1
+	say "could not read $ARGS to confirm that password login is off: check it."
 	exit 1
 	;;
 esac
@@ -174,5 +254,6 @@ esac
 # /etc/default/dropbear (EnvironmentFile=) on every new connection: the next
 # connection is key-only; the current session is unaffected.
 echo "Password login is now disabled for this device."
+DONE=1
 # Same-boot safety net only -- /var/log is volatile tmpfs, gone on reboot.
 logger -t devctl-ssh-bootstrap "device claimed; private key shown above and discarded" 2>/dev/null || true

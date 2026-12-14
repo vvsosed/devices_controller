@@ -255,12 +255,13 @@ devctl_check_dropbear() {
 		args=$(grep '^DROPBEAR_EXTRA_ARGS=' "$f" | tail -n 1 || true)
 		keydirs=$(grep '^DROPBEAR_RSAKEY_DIR=' "$f" || true)
 		lastkeydir=$(echo "$keydirs" | tail -n 1)
-		# The claim adds -s with a sed that matches DROPBEAR_EXTRA_ARGS="...":
-		# in any other form (unquoted, text after the closing quote) the edit
-		# would silently do nothing.
-		first=$(grep -m1 '^DROPBEAR_EXTRA_ARGS=' "$f" || true)
-		if ! echo "$first" | grep -q '^DROPBEAR_EXTRA_ARGS=".*"$'; then
-			devctl_check_failed "the first DROPBEAR_EXTRA_ARGS line ($first) is not of the form DROPBEAR_EXTRA_ARGS=\"...\": the claim could not add -s"
+		# The claim reads and edits the file as one DROPBEAR_EXTRA_ARGS="..."
+		# line: it refuses to claim with none or several (Dropbear's unit
+		# would take the last), and its sed matches only the quoted form.
+		count=$(grep -c '^DROPBEAR_EXTRA_ARGS=' "$f" || true)
+		quoted=$(grep -c '^DROPBEAR_EXTRA_ARGS=".*"$' "$f" || true)
+		if [ "$count" != 1 ] || [ "$quoted" != 1 ]; then
+			devctl_check_failed "$f has $count DROPBEAR_EXTRA_ARGS= line(s), $quoted of the form DROPBEAR_EXTRA_ARGS=\"...\": exactly one, quoted, is required (the claim could not add -s)"
 		fi
 		case "$args" in
 		*-B*) ;;
