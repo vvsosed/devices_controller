@@ -52,6 +52,7 @@ DEVCTL_REQUIRED_CONFIG:orange-pi-zero-plus = " \
     CONFIG_REALTEK_PHY=y \
     CONFIG_MMC=y \
     CONFIG_MMC_SUNXI=y \
+    CONFIG_DMA_SUN6I=y \
     CONFIG_SPI_SUN6I=y \
     CONFIG_MTD=y \
     CONFIG_MTD_SPI_NOR=y \
