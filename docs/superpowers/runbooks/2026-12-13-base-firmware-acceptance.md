@@ -6,7 +6,7 @@ not show what it must, stop there, write down what you saw (copy the console
 output), and take it back to the builder.
 
 Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
-2026-12-14; their results below are taken from the console output of that
+2026-12-14, and 2.14 was recorded on 2026-12-16; their results below are taken from the console output of that
 run. Nothing else in this runbook has been run on the board yet. "Must see"
 says what the design expects; "Result" is for what you actually saw.
 
@@ -25,7 +25,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete) |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.14 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -838,9 +838,10 @@ three dates and times (they may differ by a second; the board has no
 battery-backed clock, so the date itself may be wrong). Write them down:
 2.10 looks for them.
 
-**Result:** (2026-12-14) The three files were written: read back after the
-reboot of 2.10, each holds `Fri Mar 13 15:41:30 UTC 2026`. The output of
-`touch /x` was not recorded. (times written:
+**Result:** PASS (2026-12-14). The three files were written: read back after
+the reboot of 2.10, each holds `Fri Mar 13 15:41:30 UTC 2026`. `touch /x`,
+run on the same image on a later boot (2026-12-16), said
+`touch: /x: Read-only file system`. (times written:
 `Fri Mar 13 15:41:30 UTC 2026`, the same in all three)
 
 ### 2.10 Second boot: nothing formatted, files kept
@@ -865,7 +866,8 @@ you wrote down in 2.9.
 
 **Result:** (2026-12-14) After the reboot: `/data is a mountpoint`, and
 the three files hold the time written in 2.9. The console lines of that boot
-were not recorded. (e2fsck exit code: ______)
+were not recorded. (e2fsck exit code: not recorded for that boot; `0` on the
+boot of 2.14, also a later boot of an existing filesystem)
 
 ### 2.11 The USB bridge, and whether it uses UAS
 
@@ -1032,9 +1034,8 @@ mounted filesystem had just been overwritten. After the recovery commands
 and the reboot the console showed
 `data-prepare: /dev/sda3 is blank: creating the filesystem`, then
 `EXT4-fs (sda3): mounted filesystem ... r/w`, with no `DEVCTL:` line between
-them; the output of the recovery commands and of `mountpoint /data` after
-the login was not recorded. (e2fsck exit code: 8; recovered: yes, by the
-console lines)
+them; the output of the recovery commands was not recorded. After the login:
+`/data is a mountpoint`. (e2fsck exit code: 8; recovered: yes)
 
 ### 2.14 A second USB drive does not change the boot disk
 
@@ -1059,7 +1060,14 @@ letter itself may differ from earlier boots).
 
 Unplug the stick afterwards.
 
-**Result:** ______________
+**Result:** PASS (2026-12-16, image of `70b4523`). `/proc/cmdline` had
+`root=PARTUUID=e1882082-9fce-40f4-a65c-184324ac1358` before the stick and
+with it. With the stick the SSD was `sdb`, not `sda`:
+`devctl-slot rootdev` printed `/dev/sdb1`, and `/proc/mounts` has
+`/dev/sdb3 /data ext4 rw,relatime`. On the console:
+`data-prepare: e2fsck -p /dev/sdb3 exited with 0`, then
+`EXT4-fs (sdb3): mounted filesystem 178073f6-...`, the filesystem created in
+the recovery of 2.13, and no `DEVCTL:` line between them.
 
 ### 2.15 Thirty minutes under load
 
@@ -1109,12 +1117,12 @@ ______________ ; `uptime` ______________ ; errors ______________
 | 2.6 U-Boot update refuses the `.squashfs` | PASS |
 | 2.7 First boot: `data` created, login, `/data`, `/etc`, `/root` mounted (failed units) | PASS; one failed unit on the image of `b67edde`, `systemd-networkd-persistent-storage.service`; none on the image of `70b4523` |
 | 2.8 mtd0 size and erasesize, `fw_printenv` | FAIL on the image of `b67edde` (no `/dev/mtd0`); PASS on the image of `70b4523`: size 2097152, erasesize 4096, `fw_printenv` reads the environment |
-| 2.9 Root read-only; `/data`, `/etc`, `/root` writable | The three files were written; `touch /x` not recorded |
-| 2.10 Second boot: nothing formatted, files kept | Files kept; console lines (e2fsck exit code) not recorded |
+| 2.9 Root read-only; `/data`, `/etc`, `/root` writable | PASS |
+| 2.10 Second boot: nothing formatted, files kept | Files kept; e2fsck exit code not recorded for that boot, 0 on the boot of 2.14 |
 | 2.11 USB bridge ID, UAS yes/no, quirk needed | `152d:0578`, UAS no, no quirk needed |
 | 2.12 Re-provisioning empties `/data` | Not complete: new partition table seen, test files absent, but not known to have existed before; to be repeated |
 | 2.13 Damaged `data`: degraded boot, nothing formatted, login works; recovered | PASS: degraded boot as required (e2fsck exit code 8), nothing formatted, login works; recovered (filesystem created again and mounted) |
-| 2.14 Second USB drive: same boot disk | |
+| 2.14 Second USB drive: same boot disk | PASS; the SSD became `sdb` and was still found |
 | 2.15 30 minutes under load: no restart (temperatures) | |
 
 ---
