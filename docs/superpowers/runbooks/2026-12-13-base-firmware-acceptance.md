@@ -6,7 +6,7 @@ not show what it must, stop there, write down what you saw (copy the console
 output), and take it back to the builder.
 
 Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
-2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15 and 3.3, and part of 3.1, on
+2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
 2026-12-16. Their results below are taken from the console output of those
 runs. Nothing else in this runbook has been run on the board yet. "Must see"
 says what the design expects; "Result" is for what you actually saw.
@@ -26,7 +26,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.3, part of 3.1 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1138,8 +1138,8 @@ a systemd unit.
 
 ## Stage 3: network, SSH, the `.local` name, zram, watchdog
 
-Steps 3.3 and part of 3.1 were run on 2026-12-16, without an Ethernet cable;
-nothing else in this stage has been run. It checks what stage 2 could
+Steps 3.1, 3.3 and 3.6 to 3.8 were run on 2026-12-16, without an Ethernet
+cable; nothing else in this stage has been run. It checks what stage 2 could
 not: Ethernet and Wi-Fi with DHCP, the board's name on the network, the claim
 of the device by its owner over SSH, compressed RAM swap, and the hardware
 watchdog. Steps 3.1 to 3.15 and 3.17 leave the board as they found it, 3.16 is
@@ -1228,9 +1228,11 @@ new image. Log in on the serial console and run:
 
 Write `<id>` down: **<id> = ______________**
 
-**Result:** (2026-12-16) `systemctl --failed` said `0 loaded units listed.`,
-and the shell prompt shows a name of the form `devices-controller-<id>`. The
-other commands were not recorded.
+**Result:** PASS (2026-12-16). `systemctl --failed` said
+`0 loaded units listed.`; the hostname and `/etc/hostname` are both
+`devices-controller-<id>`, with the last six hex digits of the `eth0`
+address; `devctl-mdns-hostname.service` is `active (exited)`,
+`status=0/SUCCESS`.
 
 ### 3.2 Ethernet: 1000 Mb/s and a DHCP address
 
@@ -1361,7 +1363,8 @@ minutes: `# timedatectl timesync-status` and
 `# journalctl -u systemd-timesyncd --no-pager | tail -20`, and copy them (the
 board needs to reach an NTP server on the internet).
 
-**Result:** ______________
+**Result:** PASS (2026-12-16, over Wi-Fi). `System clock synchronized: yes`,
+`NTP service: active`, and the time agreed with the PC's.
 
 ### 3.7 The `.local` name, with one mDNS responder
 
@@ -1376,8 +1379,11 @@ board needs to reach an NTP server on the internet).
 **Must see.** `avahi-daemon` is `active (running)`. In the `resolvectl`
 output every `mDNS` and `LLMNR` setting is `no` (or `-mDNS`, `-LLMNR`):
 systemd-resolved must not answer mDNS next to Avahi. The journal has a line
-`Registering new address record ... on $eth` (or `end0`) and **no**
-`Host name conflict` or `withdrawing` line.
+`Registering new address record ... on $eth` (or `end0`; `wlan0` without an
+Ethernet cable) and **no** `Host name conflict` line. On a network with IPv6
+one `Withdrawing address record for fe80::... on <interface>` is normal:
+Avahi publishes the link-local address only until the interface has another
+IPv6 address. A withdrawn address of any other kind is not expected.
 
 **From the PC** (with `<id>` from 3.1):
 
@@ -1394,7 +1400,14 @@ If the name does not resolve from the PC but the board's address (from 3.2)
 answers `ping`, the board's side may still be right: check that your PC
 resolves `.local` names at all (for example with another device's name).
 
-**Result:** ______________
+**Result:** PASS (2026-12-16, over Wi-Fi). `avahi-daemon` is
+`active (running)`; all four `resolvectl` lines have `-LLMNR -mDNS`. The
+journal registers the addresses on `wlan0`, has no conflict line, and has one
+`Withdrawing address record for fe80::... on wlan0`, right after a global
+IPv6 address was registered. From the PC: `ping` of the `.local` name
+`3 received, 0% packet loss`, and `avahi-browse` lists
+`Devices Controller SSH on devices-controller-<id>`, port 22, over IPv4 and
+IPv6.
 
 ### 3.8 Before the claim: the serial console does not claim
 
@@ -1419,7 +1432,10 @@ With the install in "Before you start" this does not apply, because the
 install made `data` anew. If you skipped it and `stat` prints `755`, run
 `# chmod 0700 /data/upper/root`, then reboot, or provision again.
 
-**Result:** ______________
+**Result:** PASS (2026-12-16). No key file;
+`DROPBEAR_EXTRA_ARGS=" -B"`; `700`; `dropbear.socket` is
+`active (listening)`, `Accepted: 0`. Nothing about a key was printed on the
+serial console.
 
 ### 3.9 The first SSH login claims the device
 
@@ -1725,14 +1741,14 @@ to keep using the board, claim it again as in 3.9.
 
 | Step | Result |
 |---|---|
-| 3.1 First boot: no failed unit; name `devices-controller-<id>` (`<id>`) | No failed unit; the other commands not recorded |
+| 3.1 First boot: no failed unit; name `devices-controller-<id>` (`<id>`) | PASS |
 | 3.2 Ethernet: speed, DHCP address | |
 | 3.3 Wi-Fi: associated, DHCP address; `wlan1` down | PASS, signal -52 dBm |
 | 3.4 `wlan0` address the same across three reboots (source) | |
 | 3.5 Default route prefers Ethernet, and Wi-Fi takes over without it | |
-| 3.6 Clock synchronised | |
-| 3.7 `.local` name resolves; one mDNS responder; SSH service advertised | |
-| 3.8 Serial login does not claim; `/root` is `700` | |
+| 3.6 Clock synchronised | PASS, over Wi-Fi |
+| 3.7 `.local` name resolves; one mDNS responder; SSH service advertised | PASS, over Wi-Fi |
+| 3.8 Serial login does not claim; `/root` is `700` | PASS |
 | 3.9 First SSH login: key shown once, confirming line seen | |
 | 3.10 Password login refused | |
 | 3.11 Key works | |
