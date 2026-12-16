@@ -6,8 +6,9 @@ not show what it must, stop there, write down what you saw (copy the console
 output), and take it back to the builder.
 
 Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
-2026-12-14, and 2.14 and 2.15 were recorded on 2026-12-16; their results below are taken from the console output of that
-run. Nothing else in this runbook has been run on the board yet. "Must see"
+2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15 and 3.3, and part of 3.1, on
+2026-12-16. Their results below are taken from the console output of those
+runs. Nothing else in this runbook has been run on the board yet. "Must see"
 says what the design expects; "Result" is for what you actually saw.
 
 Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
@@ -25,7 +26,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.14 and 2.15 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.3, part of 3.1 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -453,7 +454,8 @@ with `OK`, and `provision_ssd=run devctl_prov_check devctl_prov_confirm && ...`.
 If `printenv` says `## Error: "provision_ssd" not defined`, the flash still
 holds an older U-Boot: repeat 1.1.
 
-**Result:** ______________
+**Result:** (2026-12-16) The owner ran the commands in the session of 2.12,
+before provisioning; the console output was not recorded.
 
 ### 2.2 Provision the SSD over the serial line
 
@@ -940,15 +942,17 @@ again as in 2.3 (or 2.2): `setenv serverip <pc-address>` and
   `No such file or directory` for all three files: what was kept on `data`
   before is gone.
 
-**Result:** (2026-12-14) Not complete. The SSD was provisioned again over
-the serial line with the image of `70b4523`; the output of that run and the
-console of the boot after it were not recorded. After that boot
+**Result:** PASS (2026-12-16). The three files were written, then the SSD was
+provisioned over the serial line with the image of `70b4523` built with the
+Wi-Fi credentials file. The boot after it showed
+`data-prepare: /dev/sda3 is blank: creating the filesystem`, then
+`EXT4-fs (sda3): mounted filesystem ... r/w`; after the login
 `/data is a mountpoint`, and `ls` reported `No such file or directory` for
-the three files, but whether they had been written before this provisioning
-was not recorded (the times read back in 2.10 were written after it). A
-later boot has `root=PARTUUID=e1882082-9fce-40f4-a65c-184324ac1358` on the
-kernel command line, not the `c0855e98-...` of the table before: the
-partition table is a new one. To be repeated at the next provisioning.
+all three files. The output of the provisioning itself was not recorded.
+
+(An earlier provisioning on 2026-12-14, with the image of `70b4523` without
+credentials, also left the three files absent, but whether they had been
+written before it was not recorded.)
 
 ### 2.13 Unusable data partition: the boot goes on degraded
 
@@ -1114,7 +1118,7 @@ a systemd unit.
 
 | Step | Result |
 |---|---|
-| 2.1 This build's U-Boot, default environment saved | |
+| 2.1 This build's U-Boot, default environment saved | Run by the owner on 2026-12-16; output not recorded |
 | 2.2 Provisioned over the serial line (transfer time, speed) | First run PASS at 500000, about 16 minutes (the sender's figure); second run, on the 1 MiB layout: checks PASS, run output not recorded |
 | 2.3 Provisioned over the network (TFTP speed) | |
 | 2.4 Wrong word, cancelled transfer, wrong file, two drives: nothing written | PASS; after the cancelled transfer U-Boot did not answer Esc until a power-cycle |
@@ -1125,7 +1129,7 @@ a systemd unit.
 | 2.9 Root read-only; `/data`, `/etc`, `/root` writable | PASS |
 | 2.10 Second boot: nothing formatted, files kept | Files kept; e2fsck exit code not recorded for that boot, 0 on the boot of 2.14 |
 | 2.11 USB bridge ID, UAS yes/no, quirk needed | `152d:0578`, UAS no, no quirk needed |
-| 2.12 Re-provisioning empties `/data` | Not complete: new partition table seen, test files absent, but not known to have existed before; to be repeated |
+| 2.12 Re-provisioning empties `/data` | PASS |
 | 2.13 Damaged `data`: degraded boot, nothing formatted, login works; recovered | PASS: degraded boot as required (e2fsck exit code 8), nothing formatted, login works; recovered (filesystem created again and mounted) |
 | 2.14 Second USB drive: same boot disk | PASS; the SSD became `sdb` and was still found |
 | 2.15 30 minutes under load: no restart (temperatures) | PASS; 53.3 and 55.3 °C after 30 minutes, at rest not recorded |
@@ -1134,7 +1138,8 @@ a systemd unit.
 
 ## Stage 3: network, SSH, the `.local` name, zram, watchdog
 
-Nothing in this stage has been run on the board. It checks what stage 2 could
+Steps 3.3 and part of 3.1 were run on 2026-12-16, without an Ethernet cable;
+nothing else in this stage has been run. It checks what stage 2 could
 not: Ethernet and Wi-Fi with DHCP, the board's name on the network, the claim
 of the device by its owner over SSH, compressed RAM swap, and the hardware
 watchdog. Steps 3.1 to 3.15 and 3.17 leave the board as they found it, 3.16 is
@@ -1223,7 +1228,9 @@ new image. Log in on the serial console and run:
 
 Write `<id>` down: **<id> = ______________**
 
-**Result:** ______________
+**Result:** (2026-12-16) `systemctl --failed` said `0 loaded units listed.`,
+and the shell prompt shows a name of the form `devices-controller-<id>`. The
+other commands were not recorded.
 
 ### 3.2 Ethernet: 1000 Mb/s and a DHCP address
 
@@ -1278,7 +1285,11 @@ passphrase:
 back to "Before you start", step 1. Do not paste the passphrase line into a
 report.
 
-**Result:** ______________ (SSID: ______________ signal: ______________)
+**Result:** PASS (2026-12-16). `iw dev wlan0 link` said `Connected to ...`
+at 2462 MHz, `tx bitrate: 72.2 MBit/s`; `wlan0` had an `inet` address marked
+`dynamic`, and `networkctl list` showed it `routable` and `configured`.
+`wlan1` was `DOWN` and `unmanaged`. `eth0` was `no-carrier`: no cable was
+connected. (SSID: the owner's network, not written here; signal: -52 dBm)
 
 ### 3.4 The Wi-Fi address stays the same across three reboots
 
@@ -1714,9 +1725,9 @@ to keep using the board, claim it again as in 3.9.
 
 | Step | Result |
 |---|---|
-| 3.1 First boot: no failed unit; name `devices-controller-<id>` (`<id>`) | |
+| 3.1 First boot: no failed unit; name `devices-controller-<id>` (`<id>`) | No failed unit; the other commands not recorded |
 | 3.2 Ethernet: speed, DHCP address | |
-| 3.3 Wi-Fi: associated, DHCP address; `wlan1` down | |
+| 3.3 Wi-Fi: associated, DHCP address; `wlan1` down | PASS, signal -52 dBm |
 | 3.4 `wlan0` address the same across three reboots (source) | |
 | 3.5 Default route prefers Ethernet, and Wi-Fi takes over without it | |
 | 3.6 Clock synchronised | |
