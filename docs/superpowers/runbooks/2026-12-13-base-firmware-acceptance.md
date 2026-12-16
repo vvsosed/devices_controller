@@ -6,7 +6,7 @@ not show what it must, stop there, write down what you saw (copy the console
 output), and take it back to the builder.
 
 Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
-2026-12-14, and 2.14 was recorded on 2026-12-16; their results below are taken from the console output of that
+2026-12-14, and 2.14 and 2.15 were recorded on 2026-12-16; their results below are taken from the console output of that
 run. Nothing else in this runbook has been run on the board yet. "Must see"
 says what the design expects; "Result" is for what you actually saw.
 
@@ -25,7 +25,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.14 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.14 and 2.15 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1100,8 +1100,13 @@ minutes), and the console and the `dmesg` lines show no USB disconnect, disk
 reset or I/O error. A restart, a disconnect or a disk error under load
 points to the power supply (under-voltage): record it and report it.
 
-**Result:** temperatures at rest ______________ after 30 minutes
-______________ ; `uptime` ______________ ; errors ______________
+**Result:** PASS (2026-12-16, image of `70b4523`). temperatures at rest
+______________ (not recorded) after 30 minutes `53283` and `55308` (53.3 and
+55.3 °C); `uptime` `up 33 min, load average: 6.94, 6.91, 6.04`; errors: none
+about the USB or the disk, and no disconnect or voltage line. The `dmesg`
+lines with `error` or `reset` are from the start-up: the micro-USB port
+(`musb-sunxi ... failed with error -22`), the Wi-Fi driver, and the name of
+a systemd unit.
 
 ---
 
@@ -1123,7 +1128,7 @@ ______________ ; `uptime` ______________ ; errors ______________
 | 2.12 Re-provisioning empties `/data` | Not complete: new partition table seen, test files absent, but not known to have existed before; to be repeated |
 | 2.13 Damaged `data`: degraded boot, nothing formatted, login works; recovered | PASS: degraded boot as required (e2fsck exit code 8), nothing formatted, login works; recovered (filesystem created again and mounted) |
 | 2.14 Second USB drive: same boot disk | PASS; the SSD became `sdb` and was still found |
-| 2.15 30 minutes under load: no restart (temperatures) | |
+| 2.15 30 minutes under load: no restart (temperatures) | PASS; 53.3 and 55.3 °C after 30 minutes, at rest not recorded |
 
 ---
 
