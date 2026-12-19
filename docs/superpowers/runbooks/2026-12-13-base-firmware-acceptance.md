@@ -8,7 +8,7 @@ output), and take it back to the builder.
 Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
 2026-12-16; 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11
-and 3.12, and 4.1 on 2026-12-19. Their results below are taken from the
+and 3.12, 4.1 and 4.2 on 2026-12-19. Their results below are taken from the
 console output of those runs. Nothing else in this runbook has been run on
 the board yet. "Must see" says what the design expects; "Result" is for what
 you actually saw.
@@ -28,7 +28,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1, 4.2 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1862,8 +1862,8 @@ and `0` tagged `kernel[`. Which lines the 84 are: ______________
 
 ## Stage 4: updates
 
-"Before you start" and 4.1 were done on 2026-12-19, with the build of
-`3ec1bbb`; nothing after 4.1 has been run on the board yet. It checks the
+"Before you start", 4.1 and 4.2 were done on 2026-12-19, with the build of
+`3ec1bbb`; nothing after 4.2 has been run on the board yet. It checks the
 update path:
 `devctl-update` writes a signed update file into the slot that is not
 running and sets the U-Boot environment so that the next start tries that
@@ -2161,7 +2161,15 @@ After `boot`, the board starts Linux. Log in:
 Reboot once more without pressing a key: no save before the countdown, and
 the board starts slot B again (`devctl.slot=B`).
 
-**Result:** ______________
+**Result:** PASS on everything recorded (2026-12-19, image of `3ec1bbb`);
+U-Boot's lines (the save at the start of the trial, none at the start after
+it) were not recorded. `devctl-update`: `SWUpdate was successful !`,
+`Installed to slot B. Reboot to try it.`, `exit status 0`; `fw_printenv`:
+`B`, `1`, `0`. At the U-Boot prompt: `B`, `1`, `1`. In Linux:
+`devctl.slot=B`; `confirm-boot: slot B confirmed: upgrade_available=0,
+bootcount=0`; `fw_printenv`: `B`, `0`, `0`. After the next start, without a
+key: `devctl.slot=B`. SWUpdate also printed
+`[WARN ] ... [check_tmpdir] : Temporary directory /tmp/ is not private to SWUpdate: other users can tamper with the extracted files. Set TMPDIR to a directory writable only by SWUpdate, for example /run/swupdate.`
 
 ### 4.3 The update kept the claim, the name, Wi-Fi and /etc
 
@@ -2824,7 +2832,7 @@ watchdog: restart after ______ s
 | Step | Result |
 |---|---|
 | 4.1 Three boots: `md5sum /dev/mtd0` identical | PASS |
-| 4.2 Install to B: `Installed to slot B`; trial `bootcount=1`; confirmed, `upgrade_available=0` | |
+| 4.2 Install to B: `Installed to slot B`; trial `bootcount=1`; confirmed, `upgrade_available=0` | PASS; U-Boot's save lines not recorded; SWUpdate warns that `/tmp` is not private |
 | 4.3 After the update: key, host key, name, Wi-Fi, `/etc` and `/root` marks kept | |
 | 4.4 Update over SSH: back on A, confirmed; dropped session: which case | |
 | 4.5 Second `devctl-update` before a reboot refused (status 2) | |
