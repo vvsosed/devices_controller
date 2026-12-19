@@ -1862,7 +1862,8 @@ and `0` tagged `kernel[`. Which lines the 84 are: ______________
 
 ## Stage 4: updates
 
-Nothing in this stage has been run on the board. It checks the update path:
+"Before you start" was done on 2026-12-19, with the build of `3ec1bbb`; none
+of the steps has been run on the board yet. It checks the update path:
 `devctl-update` writes a signed update file into the slot that is not
 running and sets the U-Boot environment so that the next start tries that
 slot ("the trial"); `devctl-confirm-boot.service` ends the trial once the
@@ -1943,7 +1944,10 @@ error after it, a second save (the return) and the other slot starting. With
    `build/` is ignored by git; everything for this stage goes into
    `build/gate4`. Write down the sha256 of `update.swu`.
 
-   Update file sha256: ______________
+   Update file sha256: ______________ (2026-12-19: not written here, because
+   that build holds the owner's Wi-Fi credentials. The four values the PC
+   printed in 5 and the board's `sha256sum` in 6 matched; `df -h /data`
+   showed `176.8M` used.)
 
 4. **Install the new image** the stage 2 way, as in "Before you start" of
    stage 3 (provision the SSD with `build/gate4/devices-controller-image-orange-pi-zero-plus.squashfs`,
