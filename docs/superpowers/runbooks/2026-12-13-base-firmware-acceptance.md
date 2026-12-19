@@ -1314,11 +1314,14 @@ Once, to see which source was used:
 
 ```
 # find /sys/firmware/devicetree/base -name local-mac-address
-# dmesg | grep -i -e 8189 -e rtw | head -n 20
+# dmesg | grep -i -e 'mac addr' -e efuse
 ```
 
-If `find` lists a file, `od -An -tx1 <file>` shows its bytes: when they are
-the address shown, the device tree gave it. Copy both outputs.
+If `find` lists a file under a `wifi@` node, `hexdump -C <file>` shows its
+bytes (the board's `od` does not take `-An -tx1`): when they are the address
+shown, the device tree gave it. The driver takes the device tree's address
+only when the chip's own is not valid, and prints `assign random MAC` when it
+has neither. Copy the outputs.
 
 **Must see.** The same address after every reboot (four readings, all
 equal), and not an address that starts `00:e0:4c` with changing bytes after
@@ -1331,8 +1334,8 @@ on the network.
 (2026-12-16, and the same on 2026-12-19, before the first of the three
 reboots); after reboot 1: the same (2026-12-19); 2: ______ 3: ______ (source,
 if clear: the device tree has a `local-mac-address` in the Wi-Fi node,
-`soc/mmc@1c10000/wifi@1`; its bytes not compared with the address yet, and
-the `dmesg` output not recorded)
+`soc/mmc@1c10000/wifi@1`; its bytes not compared with the address yet. The
+first 20 driver lines of `dmesg` hold no line about the address.)
 
 ### 3.5 Both links up: the default route prefers Ethernet
 
