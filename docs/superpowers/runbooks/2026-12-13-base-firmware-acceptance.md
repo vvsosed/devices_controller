@@ -7,7 +7,8 @@ output), and take it back to the builder.
 
 Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
-2026-12-16; 3.9, 3.13 and the checks of 3.11 and 3.12 on 2026-12-19. Their
+2026-12-16; 3.9, 3.13 to 3.15 and the checks of 3.11 and 3.12 on 2026-12-19.
+Their
 results below are taken from the console output of those runs. Nothing else
 in this runbook has been run on the board yet. "Must see"
 says what the design expects; "Result" is for what you actually saw.
@@ -27,7 +28,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.9, 3.13, the checks of 3.11 and 3.12 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.9, 3.13 to 3.15, the checks of 3.11 and 3.12 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1139,8 +1140,9 @@ a systemd unit.
 
 ## Stage 3: network, SSH, the `.local` name, zram, watchdog
 
-Steps 3.1, 3.3 and 3.6 to 3.8 were run on 2026-12-16, and 3.9, 3.13 and the
-checks of 3.11 and 3.12 on 2026-12-19, all without an Ethernet cable; 3.4 is
+Steps 3.1, 3.3 and 3.6 to 3.8 were run on 2026-12-16, and 3.9, 3.13 to 3.15
+and the checks of 3.11 and 3.12 on 2026-12-19, all without an Ethernet cable;
+3.4 is
 under way; nothing else in this stage has been run. It checks what stage 2 could
 not: Ethernet and Wi-Fi with DHCP, the board's name on the network, the claim
 of the device by its owner over SSH, compressed RAM swap, and the hardware
@@ -1332,7 +1334,8 @@ on the network.
 
 **Result:** first reading `12:01:91:` followed by the three bytes of `<id>`
 (2026-12-16, and the same on 2026-12-19, before the first of the three
-reboots); after reboot 1: the same (2026-12-19); 2: ______ 3: ______ (source,
+reboots); after reboot 1: the same (2026-12-19); 2: the same (2026-12-19);
+3: ______ (source,
 if clear: the device tree has a `local-mac-address` in the Wi-Fi node,
 `soc/mmc@1c10000/wifi@1`; its bytes not compared with the address yet. The
 first 20 driver lines of `dmesg` hold no line about the address.)
@@ -1624,12 +1627,15 @@ file already had a name, so the script did nothing.
 
 **Must see.** `/dev/zram0` is in `/proc/swaps` as a swap device (type
 `partition`) with a size of about half of `MemTotal` (the sizes are in KiB
-in `/proc/swaps` and `MemTotal`; the device is a few percent more than half,
-because the script passes the size in kB and zram rounds it to pages).
+in `/proc/swaps` and `MemTotal`; the swap is about 2 % less than half,
+because the script gives `zramctl` half of `MemTotal` as `KB`, units of
+1000 bytes, and one page goes to the swap header).
 `zramctl` shows `ALGORITHM` `lz4`. Both units are `active`. `dmesg` shows no
 error about zram and no attempt to load a module.
 
-**Result:** MemTotal ______ swap size ______ algorithm ______
+**Result:** PASS (2026-12-19). MemTotal `485944 kB`, swap size `237276`
+(`231.7M`), algorithm `lz4`. Both units are active; the kernel log has
+`zram: Added device: zram0` at 0.24 s, no error and no module load.
 
 ### 3.15 The watchdog is armed
 
@@ -1644,13 +1650,21 @@ error about zram and no attempt to load a module.
 
 **Must see.** `RuntimeWatchdogUSec=16s`. The kernel log has a line like
 `sunxi-wdt 1c20ca0.watchdog: Watchdog enabled (timeout=16 sec, nowayout=0)`.
-`timeout` prints `16` and `state` prints `active`: systemd (PID 1) has opened
-the watchdog and feeds it every 8 seconds. The journal lines from systemd
-(for example `Using hardware watchdog 'sunxi-wdt'` and `Set hardware watchdog
-to 16s`) may or may not be present. If `timeout` is not `16`, or the state
-is not `active`, copy all four outputs and report them.
+systemd (PID 1) prints `Using hardware watchdog /dev/watchdog0: 'sunxi-wdt'`
+and `Watchdog running with a hardware timeout of 16s.`: it has opened the
+watchdog, set the time, and feeds it from then on. The files `timeout` and
+`state` exist only in a kernel built with `CONFIG_WATCHDOG_SYSFS`, which this
+image does not have (seen 2026-12-19): `No such file or directory` is
+expected for both. In a kernel that has them, `timeout` prints `16` and
+`state` prints `active`. If systemd's two lines are missing, or name another
+time, copy all four outputs and report them.
 
-**Result:** ______________
+**Result:** PASS (2026-12-19), by the kernel's and systemd's lines.
+`RuntimeWatchdogUSec=16s`;
+`sunxi-wdt 1c20ca0.watchdog: Watchdog enabled (timeout=16 sec, nowayout=0)`;
+`Using hardware watchdog /dev/watchdog0: 'sunxi-wdt', version 0.`;
+`Watchdog running with a hardware timeout of 16s.` The board was still up two
+minutes later. `timeout` and `state`: `No such file or directory`.
 
 ### 3.16 (Optional, resets the board) The watchdog fires
 
@@ -1763,7 +1777,7 @@ to keep using the board, claim it again as in 3.9.
 | 3.1 First boot: no failed unit; name `devices-controller-<id>` (`<id>`) | PASS |
 | 3.2 Ethernet: speed, DHCP address | |
 | 3.3 Wi-Fi: associated, DHCP address; `wlan1` down | PASS, signal -52 dBm |
-| 3.4 `wlan0` address the same across three reboots (source) | The same after reboot 1; two reboots to go |
+| 3.4 `wlan0` address the same across three reboots (source) | Three equal readings; one reboot to go |
 | 3.5 Default route prefers Ethernet, and Wi-Fi takes over without it | |
 | 3.6 Clock synchronised | PASS, over Wi-Fi |
 | 3.7 `.local` name resolves; one mDNS responder; SSH service advertised | PASS, over Wi-Fi |
@@ -1773,8 +1787,8 @@ to keep using the board, claim it again as in 3.9.
 | 3.11 Key works | The three checks on the board as expected; the login not recorded |
 | 3.12 Reboot: key accepted, no host-key warning | `/root` is `700` after the reboot; the login not recorded |
 | 3.13 Name unchanged after the reboot | PASS |
-| 3.14 zram swap: size, lz4 | |
-| 3.15 Watchdog armed (16 s) | |
+| 3.14 zram swap: size, lz4 | PASS: 237276 of 485944, `lz4` |
+| 3.15 Watchdog armed (16 s) | PASS by the kernel's and systemd's lines; no `timeout` and `state` files in this kernel |
 | 3.16 (optional) Watchdog fires: restart after (seconds) | |
 | 3.17 Lost-key recovery: claims again with a new key | |
 | 3.18 Degraded boot: SSH refused, serial works, no failed unit | |
