@@ -7,8 +7,9 @@ output), and take it back to the builder.
 
 Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
-2026-12-16; 3.9 and the checks of 3.11 on 2026-12-19. Their results below are taken from the console output of those
-runs. Nothing else in this runbook has been run on the board yet. "Must see"
+2026-12-16; 3.9, 3.13 and the checks of 3.11 and 3.12 on 2026-12-19. Their
+results below are taken from the console output of those runs. Nothing else
+in this runbook has been run on the board yet. "Must see"
 says what the design expects; "Result" is for what you actually saw.
 
 Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
@@ -26,7 +27,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.9, the checks of 3.11 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.9, 3.13, the checks of 3.11 and 3.12 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1138,9 +1139,9 @@ a systemd unit.
 
 ## Stage 3: network, SSH, the `.local` name, zram, watchdog
 
-Steps 3.1, 3.3 and 3.6 to 3.8 were run on 2026-12-16, and 3.9 and the checks
-of 3.11 on 2026-12-19, all without an Ethernet cable; nothing else in this
-stage has been run. It checks what stage 2 could
+Steps 3.1, 3.3 and 3.6 to 3.8 were run on 2026-12-16, and 3.9, 3.13 and the
+checks of 3.11 and 3.12 on 2026-12-19, all without an Ethernet cable; 3.4 is
+under way; nothing else in this stage has been run. It checks what stage 2 could
 not: Ethernet and Wi-Fi with DHCP, the board's name on the network, the claim
 of the device by its owner over SSH, compressed RAM swap, and the hardware
 watchdog. Steps 3.1 to 3.15 and 3.17 leave the board as they found it, 3.16 is
@@ -1251,7 +1252,7 @@ The image has no `ethtool`; the kernel's files give the same information.
 `dynamic` (from DHCP) on `$eth`, and `networkctl list` shows `$eth` as
 `routable` and `configured`. If the speed is `100`, the cable or the switch
 port is the first suspect: try another. If there is no address, copy
-`journalctl -u systemd-networkd --no-pager | tail -30`.
+`journalctl -u systemd-networkd --no-pager | tail -n 30`.
 
 **Result:** speed ______ address ______________
 
@@ -1264,7 +1265,7 @@ port is the first suspect: try another. If there is no address, copy
 # iw dev wlan0 link
 # ip -br link show wlan1
 # networkctl list --no-pager
-# journalctl -b -u wpa_supplicant@wlan0 --no-pager | tail -20
+# journalctl -b -u wpa_supplicant@wlan0 --no-pager | tail -n 20
 ```
 
 **Must see**
@@ -1313,7 +1314,7 @@ Once, to see which source was used:
 
 ```
 # find /sys/firmware/devicetree/base -name local-mac-address
-# dmesg | grep -i -e 8189 -e rtw | head -20
+# dmesg | grep -i -e 8189 -e rtw | head -n 20
 ```
 
 If `find` lists a file, `od -An -tx1 <file>` shows its bytes: when they are
@@ -1328,8 +1329,10 @@ on the network.
 
 **Result:** first reading `12:01:91:` followed by the three bytes of `<id>`
 (2026-12-16, and the same on 2026-12-19, before the first of the three
-reboots); after reboot 1: ______ 2: ______ 3: ______ (source, if clear:
-______________)
+reboots); after reboot 1: the same (2026-12-19); 2: ______ 3: ______ (source,
+if clear: the device tree has a `local-mac-address` in the Wi-Fi node,
+`soc/mmc@1c10000/wifi@1`; its bytes not compared with the address yet, and
+the `dmesg` output not recorded)
 
 ### 3.5 Both links up: the default route prefers Ethernet
 
@@ -1364,7 +1367,7 @@ the network, which can take a minute after the network is up):
 **Must see.** `System clock synchronized: yes` and `NTP service: active`,
 and a date and time that are right. If it still says `no` after five
 minutes: `# timedatectl timesync-status` and
-`# journalctl -u systemd-timesyncd --no-pager | tail -20`, and copy them (the
+`# journalctl -u systemd-timesyncd --no-pager | tail -n 20`, and copy them (the
 board needs to reach an NTP server on the internet).
 
 **Result:** PASS (2026-12-16, over Wi-Fi). `System clock synchronized: yes`,
@@ -1581,7 +1584,9 @@ same after the reboot. On the board, `stat -c %a /root` still prints `700`.
 If the warning appears, do not remove the old entry; copy the whole message
 and report it.
 
-**Result:** ______________
+**Result:** (2026-12-19) After the reboot `stat -c %a /root` printed `700`.
+The login itself (key accepted, no host-key warning) was not recorded:
+______________
 
 ### 3.13 The name is unchanged after the reboot
 
@@ -1597,7 +1602,9 @@ and report it.
 The journal shows the service started and finished without a message: the
 file already had a name, so the script did nothing.
 
-**Result:** ______________
+**Result:** PASS (2026-12-19). Both files hold the same
+`devices-controller-<id>` as in 3.1. The journal of this boot has only the
+`Starting` and `Finished` lines of the service, and nothing from the script.
 
 ### 3.14 zram swap: about half of the RAM
 
@@ -1753,7 +1760,7 @@ to keep using the board, claim it again as in 3.9.
 | 3.1 First boot: no failed unit; name `devices-controller-<id>` (`<id>`) | PASS |
 | 3.2 Ethernet: speed, DHCP address | |
 | 3.3 Wi-Fi: associated, DHCP address; `wlan1` down | PASS, signal -52 dBm |
-| 3.4 `wlan0` address the same across three reboots (source) | First reading taken; the three reboots not done yet |
+| 3.4 `wlan0` address the same across three reboots (source) | The same after reboot 1; two reboots to go |
 | 3.5 Default route prefers Ethernet, and Wi-Fi takes over without it | |
 | 3.6 Clock synchronised | PASS, over Wi-Fi |
 | 3.7 `.local` name resolves; one mDNS responder; SSH service advertised | PASS, over Wi-Fi |
@@ -1761,8 +1768,8 @@ to keep using the board, claim it again as in 3.9.
 | 3.9 First SSH login: key shown once, confirming line seen | Claimed (key file and `-s` seen in 3.11); the claim's output not recorded |
 | 3.10 Password login refused | |
 | 3.11 Key works | The three checks on the board as expected; the login not recorded |
-| 3.12 Reboot: key accepted, no host-key warning | |
-| 3.13 Name unchanged after the reboot | |
+| 3.12 Reboot: key accepted, no host-key warning | `/root` is `700` after the reboot; the login not recorded |
+| 3.13 Name unchanged after the reboot | PASS |
 | 3.14 zram swap: size, lz4 | |
 | 3.15 Watchdog armed (16 s) | |
 | 3.16 (optional) Watchdog fires: restart after (seconds) | |
