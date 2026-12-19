@@ -45,9 +45,11 @@ devctl_image_checks() {
 	devctl_check_preinit
 	devctl_check_data_mountpoint
 	devctl_check_volatile_log
+	devctl_check_one_log_daemon
 	devctl_check_no_plain_kernel
 	devctl_check_uboot_env_files
 	devctl_check_wifi_driver
+	devctl_check_wifi_driver_log
 	devctl_check_regulatory_db
 	devctl_check_dropbear
 	devctl_check_ssh_claim
@@ -208,6 +210,40 @@ devctl_check_volatile_log() {
 	fi
 }
 
+# systemd-journald is the only log daemon. It reads the kernel log and
+# /dev/log itself. BusyBox's klogd reads the kernel log too and sends every
+# line to /dev/log, so each kernel line is in the journal twice, and syslogd
+# keeps one more copy in /var/log/messages, all of it in RAM (runbook 3.19).
+# Both come from the package busybox-syslog, which packagegroup-core-boot
+# installs unless VIRTUAL-RUNTIME_base-utils-syslog is empty
+# (conf/distro/devctl.conf). "logger" is an applet of the busybox package
+# itself and stays.
+devctl_check_one_log_daemon() {
+	for unit in busybox-syslog.service busybox-klogd.service; do
+		if [ -e "$(devctl_image_path ${systemd_system_unitdir}/$unit)" ]; then
+			bbplain "devctl-image-checks: $unit: in ${systemd_system_unitdir}"
+			devctl_check_failed "$unit is in the image: journald already keeps the log, a second log daemon stores every line again"
+		else
+			bbplain "devctl-image-checks: $unit: not in the image"
+		fi
+	done
+	for tool in syslogd klogd; do
+		found=""
+		for dir in ${bindir} ${sbindir}; do
+			link=$(devctl_image_path_nofollow $dir/$tool)
+			if [ -e "$link" ] || [ -L "$link" ]; then
+				found="$found $dir/$tool"
+			fi
+		done
+		if [ -n "$found" ]; then
+			bbplain "devctl-image-checks: $tool:$found"
+			devctl_check_failed "$tool is in the image, as$found: the package busybox-syslog is installed"
+		else
+			bbplain "devctl-image-checks: $tool: not in the image"
+		fi
+	done
+}
+
 # The kernel is in the root file system only inside /boot/fitImage. An
 # uncompressed Image next to it is about 30 MB of nothing (kernel-base must
 # not recommend kernel-image: recipes-kernel/linux/linux-mainline_%.bbappend).
@@ -296,6 +332,29 @@ devctl_check_wifi_driver() {
 	else
 		bbplain "devctl-image-checks: modules-load.d files naming 8189fs: none"
 		devctl_check_failed "no file in ${sysconfdir}/modules-load.d or ${nonarch_libdir}/modules-load.d loads 8189fs at boot"
+	fi
+}
+
+# The Wi-Fi driver prints at level 4 (information) unless told otherwise:
+# on the board that was 6 of every 10 lines of a boot's journal, and its lines
+# come out on the serial console while one works there (runbook 3.19). A
+# modprobe.d file, which kmod reads whoever loads the module, sets the
+# module's parameter rtw_drv_log_level to 2: errors only. The parameter can
+# be changed on a running board, in /sys/module/8189fs/parameters.
+devctl_check_wifi_driver_log() {
+	quiet=""
+	for dir in ${sysconfdir}/modprobe.d ${nonarch_base_libdir}/modprobe.d; do
+		for conf in $(devctl_image_path $dir)/*.conf; do
+			if [ -f "$conf" ] && [ ! -L "$conf" ] && grep -Eq '^options[[:space:]]+8189fs[[:space:]](.*[[:space:]])?rtw_drv_log_level=2([[:space:]]|$)' "$conf"; then
+				quiet="$quiet $dir/$(basename "$conf")"
+			fi
+		done
+	done
+	if [ -n "$quiet" ]; then
+		bbplain "devctl-image-checks: modprobe.d files with 8189fs rtw_drv_log_level=2:$quiet"
+	else
+		bbplain "devctl-image-checks: modprobe.d files with 8189fs rtw_drv_log_level=2: none"
+		devctl_check_failed "no file in ${sysconfdir}/modprobe.d or ${nonarch_base_libdir}/modprobe.d has \"options 8189fs rtw_drv_log_level=2\": the Wi-Fi driver logs at its default level, information"
 	fi
 }
 

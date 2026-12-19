@@ -49,8 +49,9 @@ this", or "not yet verified on hardware".
 - in the root file system: `/boot/fitImage` is a real file, not a link; the
   pre-init is the first program the kernel starts; `/data` exists as an empty
   mount point; the U-Boot environment tools have their flash layout and the
-  default environment; the Wi-Fi driver is built and set to load; Dropbear is
-  configured as an unclaimed device; the SquashFS is gzip-compressed;
+  default environment; the Wi-Fi driver is built, set to load and set to log
+  errors only; journald is the only log daemon; Dropbear is configured as an
+  unclaimed device; the SquashFS is gzip-compressed;
 - the Wi-Fi credentials file (see below) is validated, and the placeholder
   network an image without it carries is turned off;
 - the update file is signed.

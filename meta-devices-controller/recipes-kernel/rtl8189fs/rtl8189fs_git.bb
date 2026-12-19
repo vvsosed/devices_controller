@@ -40,6 +40,15 @@ do_install() {
 # kernel-module-split writes ${modulesloaddir}/8189fs.conf into the package.
 KERNEL_MODULE_AUTOLOAD += "8189fs"
 
+# The driver prints at level 4, information (CONFIG_RTW_LOG_LEVEL in its
+# Makefile): on the board, 6 of every 10 lines of a boot's journal, and on the
+# serial console too (runbook 3.19). Level 2 is errors only
+# (include/rtw_debug.h). kernel-module-split writes ${modprobedir}/8189fs.conf
+# into the package; kmod reads it whoever loads the module. The level of a
+# running board is in /sys/module/8189fs/parameters/rtw_drv_log_level.
+KERNEL_MODULE_PROBECONF += "8189fs"
+module_conf_8189fs = "options 8189fs rtw_drv_log_level=2"
+
 # The module's package, kernel-module-8189fs-<kernel version>, is named only
 # when it is packaged. Without this line BitBake gives the name
 # kernel-module-8189fs to the kernel recipe, whose PACKAGES_DYNAMIC claims

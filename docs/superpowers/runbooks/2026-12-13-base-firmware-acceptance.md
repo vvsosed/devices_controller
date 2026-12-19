@@ -1321,7 +1321,9 @@ If `find` lists a file under a `wifi@` node, `hexdump -C <file>` shows its
 bytes (the board's `od` does not take `-An -tx1`): when they are the address
 shown, the device tree gave it. The driver takes the device tree's address
 only when the chip's own is not valid, and prints `assign random MAC` when it
-has neither. Copy the outputs.
+has neither. Copy the outputs. In an image whose driver logs errors only
+(3.19), `dmesg` shows of these lines only the driver's errors; the `hexdump`
+comparison is what counts.
 
 **Must see.** The same address after every reboot (four readings, all
 equal), and not an address that starts `00:e0:4c` with changing bytes after
@@ -1766,6 +1768,41 @@ to keep using the board, claim it again as in 3.9.
 
 **Result:** ______________
 
+### 3.19 One log daemon, and a quiet Wi-Fi driver
+
+This step needs an image built at or after the commit
+`fix: one log daemon, and the Wi-Fi driver logs errors only`. It changes
+nothing on the board and can be run whenever the board is up: before 3.18,
+after its recovery, or in stage 4 on a slot that an update wrote.
+
+**Commands**
+
+```
+# ps | grep -e klogd -e syslogd
+# cat /sys/module/8189fs/parameters/rtw_drv_log_level
+# journalctl -b --no-pager | wc -l
+# journalctl -b --no-pager | grep -c RTW
+# journalctl -b --no-pager | grep -c 'kernel\['
+```
+
+**Must see.** `ps` lists only the `grep` itself: neither `klogd` nor
+`syslogd` runs, and journald is the only log daemon. The level is `2`
+(errors). The last count is `0`: a line tagged `kernel[<number>]` is a second
+copy of a kernel line, made by `klogd`. The driver's lines (`RTW`) are a
+small part of the journal: what it always prints when it starts, and its
+errors, such as `ERROR invalid phy efuse and read from file fail`. To read
+everything the driver can say while looking for a Wi-Fi fault, raise the
+level until the next restart:
+`# echo 4 > /sys/module/8189fs/parameters/rtw_drv_log_level`.
+
+**Result, image of `70b4523`, which does not have the change** (2026-12-19):
+`klogd` and `syslogd` both run; the level is `4`; the boot's journal has 2445
+lines, 1492 of them `RTW`; kernel lines are there a second time as
+`kernel[<number>]`. After `echo 2` into the parameter by hand the driver
+logged nothing in two minutes (4 lines in the two minutes before).
+
+**Result, image with the change:** ______________
+
 ---
 
 ## Gate 3 summary
@@ -1790,6 +1827,7 @@ to keep using the board, claim it again as in 3.9.
 | 3.16 (optional) Watchdog fires: restart after (seconds) | |
 | 3.17 Lost-key recovery: claims again with a new key | |
 | 3.18 Degraded boot: SSH refused, serial works, no failed unit | |
+| 3.19 One log daemon; Wi-Fi driver logs errors only | Not so in the image of `70b4523` (see the step); the image with the change not run yet |
 
 ---
 
