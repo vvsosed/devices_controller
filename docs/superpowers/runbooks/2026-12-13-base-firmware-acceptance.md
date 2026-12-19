@@ -8,10 +8,10 @@ output), and take it back to the builder.
 Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
 2026-12-16; 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11
-and 3.12, 4.1 and 4.2 on 2026-12-19. Their results below are taken from the
-console output of those runs. Nothing else in this runbook has been run on
-the board yet. "Must see" says what the design expects; "Result" is for what
-you actually saw.
+and 3.12, and 4.1 to 4.3 on 2026-12-19. Their results below are taken from
+the console output of those runs. Nothing else in this runbook has been run
+on the board yet. "Must see" says what the design expects; "Result" is for
+what you actually saw.
 
 Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 (sections 8.2, 8.4, 8.5 and 9), plan `docs/superpowers/plans/2026-12-13-base-firmware.md`.
@@ -28,7 +28,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1, 4.2 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1862,8 +1862,8 @@ and `0` tagged `kernel[`. Which lines the 84 are: ______________
 
 ## Stage 4: updates
 
-"Before you start", 4.1 and 4.2 were done on 2026-12-19, with the build of
-`3ec1bbb`; nothing after 4.2 has been run on the board yet. It checks the
+"Before you start" and 4.1 to 4.3 were done on 2026-12-19, with the build of
+`3ec1bbb`; nothing after 4.3 has been run on the board yet. It checks the
 update path:
 `devctl-update` writes a signed update file into the slot that is not
 running and sets the U-Boot environment so that the next start tries that
@@ -2196,7 +2196,11 @@ survived. Both names are the `devices-controller-<id>` of before. Both mark
 files print the date written in 4.2. `iw` shows `Connected to` your network,
 and `wlan0` has an address.
 
-**Result:** ______________
+**Result:** PASS on the board's side (2026-12-19, slot B, image of
+`3ec1bbb`); the login itself was not recorded. Both names are the
+`devices-controller-<id>` of before; both mark files print the date written
+in 4.2; `iw` shows `Connected to` (signal -43 dBm), and `wlan0` has an IPv4
+and global IPv6 addresses.
 
 ### 4.4 Update over SSH: back to slot A, and a dropped session
 
@@ -2833,7 +2837,7 @@ watchdog: restart after ______ s
 |---|---|
 | 4.1 Three boots: `md5sum /dev/mtd0` identical | PASS |
 | 4.2 Install to B: `Installed to slot B`; trial `bootcount=1`; confirmed, `upgrade_available=0` | PASS; U-Boot's save lines not recorded; SWUpdate warns that `/tmp` is not private |
-| 4.3 After the update: key, host key, name, Wi-Fi, `/etc` and `/root` marks kept | |
+| 4.3 After the update: key, host key, name, Wi-Fi, `/etc` and `/root` marks kept | PASS on the board's side; the login not recorded |
 | 4.4 Update over SSH: back on A, confirmed; dropped session: which case | |
 | 4.5 Second `devctl-update` before a reboot refused (status 2) | |
 | 4.6 Other key refused, slot A untouched; one byte changed refused, environment unchanged | |
