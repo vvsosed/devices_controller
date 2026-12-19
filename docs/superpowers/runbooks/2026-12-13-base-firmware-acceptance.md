@@ -7,10 +7,9 @@ output), and take it back to the builder.
 
 Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
-2026-12-16; 3.9, 3.13 to 3.15 and the checks of 3.11 and 3.12 on 2026-12-19.
-Their
-results below are taken from the console output of those runs. Nothing else
-in this runbook has been run on the board yet. "Must see"
+2026-12-16; 3.4, 3.9, 3.13 to 3.15 and the checks of 3.11 and 3.12 on
+2026-12-19. Their results below are taken from the console output of those
+runs. Nothing else in this runbook has been run on the board yet. "Must see"
 says what the design expects; "Result" is for what you actually saw.
 
 Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
@@ -28,7 +27,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.9, 3.13 to 3.15, the checks of 3.11 and 3.12 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.13 to 3.15, the checks of 3.11 and 3.12 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1140,10 +1139,9 @@ a systemd unit.
 
 ## Stage 3: network, SSH, the `.local` name, zram, watchdog
 
-Steps 3.1, 3.3 and 3.6 to 3.8 were run on 2026-12-16, and 3.9, 3.13 to 3.15
-and the checks of 3.11 and 3.12 on 2026-12-19, all without an Ethernet cable;
-3.4 is
-under way; nothing else in this stage has been run. It checks what stage 2 could
+Steps 3.1, 3.3 and 3.6 to 3.8 were run on 2026-12-16, and 3.4, 3.9, 3.13 to
+3.15 and the checks of 3.11 and 3.12 on 2026-12-19, all without an Ethernet
+cable; nothing else in this stage has been run. It checks what stage 2 could
 not: Ethernet and Wi-Fi with DHCP, the board's name on the network, the claim
 of the device by its owner over SSH, compressed RAM swap, and the hardware
 watchdog. Steps 3.1 to 3.15 and 3.17 leave the board as they found it, 3.16 is
@@ -1332,13 +1330,13 @@ report it with the four readings and the outputs above: a fix task is needed
 (spec section 11).** Do not go on to the next steps expecting a fixed address
 on the network.
 
-**Result:** first reading `12:01:91:` followed by the three bytes of `<id>`
-(2026-12-16, and the same on 2026-12-19, before the first of the three
-reboots); after reboot 1: the same (2026-12-19); 2: the same (2026-12-19);
-3: ______ (source,
-if clear: the device tree has a `local-mac-address` in the Wi-Fi node,
-`soc/mmc@1c10000/wifi@1`; its bytes not compared with the address yet. The
-first 20 driver lines of `dmesg` hold no line about the address.)
+**Result:** PASS (2026-12-19). Four equal readings: `12:01:91:` followed by
+the three bytes of `<id>`, before the first reboot (and on 2026-12-16) and
+after each of three. Source: the device tree. `hexdump -C` of
+`soc/mmc@1c10000/wifi@1/local-mac-address` shows the same six bytes; the
+driver says `ERROR invalid phy efuse and read from file fail, will use driver
+default!!`, then `rtw_macaddr_cfg mac addr:` with that address, and no
+`assign random MAC` line.
 
 ### 3.5 Both links up: the default route prefers Ethernet
 
@@ -1777,7 +1775,7 @@ to keep using the board, claim it again as in 3.9.
 | 3.1 First boot: no failed unit; name `devices-controller-<id>` (`<id>`) | PASS |
 | 3.2 Ethernet: speed, DHCP address | |
 | 3.3 Wi-Fi: associated, DHCP address; `wlan1` down | PASS, signal -52 dBm |
-| 3.4 `wlan0` address the same across three reboots (source) | Three equal readings; one reboot to go |
+| 3.4 `wlan0` address the same across three reboots (source) | PASS: four equal readings; from the device tree |
 | 3.5 Default route prefers Ethernet, and Wi-Fi takes over without it | |
 | 3.6 Clock synchronised | PASS, over Wi-Fi |
 | 3.7 `.local` name resolves; one mDNS responder; SSH service advertised | PASS, over Wi-Fi |
