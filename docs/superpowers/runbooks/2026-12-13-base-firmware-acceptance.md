@@ -7,10 +7,11 @@ output), and take it back to the builder.
 
 Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
-2026-12-16; 3.4, 3.9, 3.13 to 3.15 and the checks of 3.11 and 3.12 on
-2026-12-19. Their results below are taken from the console output of those
-runs. Nothing else in this runbook has been run on the board yet. "Must see"
-says what the design expects; "Result" is for what you actually saw.
+2026-12-16; 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17, the checks of 3.11 and 3.12,
+and 3.19 on the old image on 2026-12-19. Their results below are taken from
+the console output of those runs. Nothing else in this runbook has been run
+on the board yet. "Must see" says what the design expects; "Result" is for
+what you actually saw.
 
 Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 (sections 8.2, 8.4, 8.5 and 9), plan `docs/superpowers/plans/2026-12-13-base-firmware.md`.
@@ -27,7 +28,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.13 to 3.15, the checks of 3.11 and 3.12 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17, the checks of 3.11 and 3.12, 3.19 on the old image |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1139,9 +1140,10 @@ a systemd unit.
 
 ## Stage 3: network, SSH, the `.local` name, zram, watchdog
 
-Steps 3.1, 3.3 and 3.6 to 3.8 were run on 2026-12-16, and 3.4, 3.9, 3.13 to
-3.15 and the checks of 3.11 and 3.12 on 2026-12-19, all without an Ethernet
-cable; nothing else in this stage has been run. It checks what stage 2 could
+Steps 3.1, 3.3 and 3.6 to 3.8 were run on 2026-12-16, and 3.4, 3.9, 3.10,
+3.13 to 3.15, 3.17, the checks of 3.11 and 3.12, and 3.19 on the old image on
+2026-12-19, all without an Ethernet cable; nothing else in this stage has been
+run. It checks what stage 2 could
 not: Ethernet and Wi-Fi with DHCP, the board's name on the network, the claim
 of the device by its owner over SSH, compressed RAM swap, and the hardware
 watchdog. Steps 3.1 to 3.15 and 3.17 leave the board as they found it, 3.16 is
@@ -1548,7 +1550,9 @@ $ ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-i
 **Must see.** `Permission denied`; no shell, and no claim message. (Press
 Enter if it asks for a password.)
 
-**Result:** ______________
+**Result:** PASS (2026-12-19), seen after the second claim of 3.17: the same
+command printed `Permission denied (publickey).` and gave no shell: the board
+offers no password method. After the first claim it was not recorded.
 
 ### 3.11 The key works
 
@@ -1720,7 +1724,14 @@ The login claims again as in 3.9: a **new** private key and the line
 key no longer works (`Permission denied`), the new one does, and password
 login is refused as in 3.10.
 
-**Result:** ______________
+**Result:** (2026-12-19) The owner removed the key file and `-s` on the serial
+console and claimed again; the console's output and the claim's are not
+recorded here (the claim's holds the private key). From the PC, with
+`IdentitiesOnly=yes` and public keys only: the old key
+`Permission denied (publickey).`, `exit 255`; the new key `exit 0`. The
+password login of 3.10: `Permission denied (publickey).` Whether `grep`
+showed `-B` without `-s`, and whether the confirming line appeared:
+______________
 
 ### 3.18 Degraded boot: SSH is refused, the serial console works
 
@@ -1818,14 +1829,14 @@ logged nothing in two minutes (4 lines in the two minutes before).
 | 3.7 `.local` name resolves; one mDNS responder; SSH service advertised | PASS, over Wi-Fi |
 | 3.8 Serial login does not claim; `/root` is `700` | PASS |
 | 3.9 First SSH login: key shown once, confirming line seen | Claimed (key file and `-s` seen in 3.11); the claim's output not recorded |
-| 3.10 Password login refused | |
+| 3.10 Password login refused | PASS, seen after the second claim (3.17) |
 | 3.11 Key works | The three checks on the board as expected; the login not recorded |
 | 3.12 Reboot: key accepted, no host-key warning | `/root` is `700` after the reboot; the login not recorded |
 | 3.13 Name unchanged after the reboot | PASS |
 | 3.14 zram swap: size, lz4 | PASS: 237276 of 485944, `lz4` |
 | 3.15 Watchdog armed (16 s) | PASS by the kernel's and systemd's lines; no `timeout` and `state` files in this kernel |
 | 3.16 (optional) Watchdog fires: restart after (seconds) | |
-| 3.17 Lost-key recovery: claims again with a new key | |
+| 3.17 Lost-key recovery: claims again with a new key | Old key refused, new key works, password refused; the serial console's output not recorded |
 | 3.18 Degraded boot: SSH refused, serial works, no failed unit | |
 | 3.19 One log daemon; Wi-Fi driver logs errors only | Not so in the image of `70b4523` (see the step); the image with the change not run yet |
 
