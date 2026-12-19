@@ -7,11 +7,11 @@ output), and take it back to the builder.
 
 Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
-2026-12-16; 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17, 3.18, the checks of 3.11 and
-3.12, and 3.19 on the old image on 2026-12-19. Their results below are taken
-from the console output of those runs. Nothing else in this runbook has been
-run on the board yet. "Must see" says what the design expects; "Result" is
-for what you actually saw.
+2026-12-16; 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19 and the checks of 3.11
+and 3.12 on 2026-12-19. Their results below are taken from the console output
+of those runs. Nothing else in this runbook has been run on the board yet.
+"Must see" says what the design expects; "Result" is for what you actually
+saw.
 
 Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 (sections 8.2, 8.4, 8.5 and 9), plan `docs/superpowers/plans/2026-12-13-base-firmware.md`.
@@ -28,7 +28,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17, 3.18, the checks of 3.11 and 3.12, 3.19 on the old image |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1141,9 +1141,9 @@ a systemd unit.
 ## Stage 3: network, SSH, the `.local` name, zram, watchdog
 
 Steps 3.1, 3.3 and 3.6 to 3.8 were run on 2026-12-16, and 3.4, 3.9, 3.10,
-3.13 to 3.15, 3.17, 3.18, the checks of 3.11 and 3.12, and 3.19 on the old
-image on 2026-12-19, all without an Ethernet cable; nothing else in this stage
-has been run. It checks what stage 2 could
+3.13 to 3.15, 3.17 to 3.19 and the checks of 3.11 and 3.12 on 2026-12-19, all
+without an Ethernet cable; nothing else in this stage has been run. It checks
+what stage 2 could
 not: Ethernet and Wi-Fi with DHCP, the board's name on the network, the claim
 of the device by its owner over SSH, compressed RAM swap, and the hardware
 watchdog. Steps 3.1 to 3.15 and 3.17 leave the board as they found it, 3.16 is
@@ -1788,7 +1788,11 @@ its journal has `cannot write /etc/hostname (read-only /etc in a degraded
 boot?): 'devices-controller-<id>' is set for this boot only`.
 `dropbear.socket` is `inactive (dead)`,
 `ConditionPathIsMountPoint=/data was not met`. From the PC: `ping` 3 of 3
-(over IPv6), `ssh`: `Connection refused`. The recovery: ______________
+(over IPv6), `ssh`: `Connection refused`. The recovery was done by
+provisioning the SSD again (stage 4, "Before you start"): its first boot
+printed `data-prepare: /dev/sda3 is blank: creating the filesystem` and
+`EXT4-fs (sda3): mounted filesystem ... r/w`, and `/etc/hostname` holds the
+name again.
 
 ### 3.19 One log daemon, and a quiet Wi-Fi driver
 
@@ -1823,7 +1827,10 @@ lines, 1492 of them `RTW`; kernel lines are there a second time as
 `kernel[<number>]`. After `echo 2` into the parameter by hand the driver
 logged nothing in two minutes (4 lines in the two minutes before).
 
-**Result, image with the change:** ______________
+**Result, image with the change:** PASS on the counts (2026-12-19, image of
+`3ec1bbb` provisioned on the SSD, its first boot). `ps` listed only the
+`grep`; the level is `2`; the boot's journal has 687 lines, 84 of them `RTW`,
+and `0` tagged `kernel[`. Which lines the 84 are: ______________
 
 ---
 
@@ -1848,8 +1855,8 @@ logged nothing in two minutes (4 lines in the two minutes before).
 | 3.15 Watchdog armed (16 s) | PASS by the kernel's and systemd's lines; no `timeout` and `state` files in this kernel |
 | 3.16 (optional) Watchdog fires: restart after (seconds) | |
 | 3.17 Lost-key recovery: claims again with a new key | Old key refused, new key works, password refused; the serial console's output not recorded |
-| 3.18 Degraded boot: SSH refused, serial works, no failed unit | PASS; the recovery not recorded |
-| 3.19 One log daemon; Wi-Fi driver logs errors only | Not so in the image of `70b4523` (see the step); the image with the change not run yet |
+| 3.18 Degraded boot: SSH refused, serial works, no failed unit | PASS; recovered by provisioning the SSD again |
+| 3.19 One log daemon; Wi-Fi driver logs errors only | PASS on the counts, image of `3ec1bbb`: 687 lines, 84 `RTW`, no second copies, level 2, neither daemon (`70b4523`: 2445, 1492, copies, level 4, both) |
 
 ---
 
