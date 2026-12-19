@@ -7,7 +7,7 @@ output), and take it back to the builder.
 
 Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
-2026-12-16. Their results below are taken from the console output of those
+2026-12-16; 3.9 and the checks of 3.11 on 2026-12-19. Their results below are taken from the console output of those
 runs. Nothing else in this runbook has been run on the board yet. "Must see"
 says what the design expects; "Result" is for what you actually saw.
 
@@ -26,7 +26,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.9, the checks of 3.11 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1138,8 +1138,9 @@ a systemd unit.
 
 ## Stage 3: network, SSH, the `.local` name, zram, watchdog
 
-Steps 3.1, 3.3 and 3.6 to 3.8 were run on 2026-12-16, without an Ethernet
-cable; nothing else in this stage has been run. It checks what stage 2 could
+Steps 3.1, 3.3 and 3.6 to 3.8 were run on 2026-12-16, and 3.9 and the checks
+of 3.11 on 2026-12-19, all without an Ethernet cable; nothing else in this
+stage has been run. It checks what stage 2 could
 not: Ethernet and Wi-Fi with DHCP, the board's name on the network, the claim
 of the device by its owner over SSH, compressed RAM swap, and the hardware
 watchdog. Steps 3.1 to 3.15 and 3.17 leave the board as they found it, 3.16 is
@@ -1325,7 +1326,10 @@ report it with the four readings and the outputs above: a fix task is needed
 (spec section 11).** Do not go on to the next steps expecting a fixed address
 on the network.
 
-**Result:** ______ ______ ______ ______ (source, if clear: ______________)
+**Result:** first reading `12:01:91:` followed by the three bytes of `<id>`
+(2026-12-16, and the same on 2026-12-19, before the first of the three
+reboots); after reboot 1: ______ 2: ______ 3: ______ (source, if clear:
+______________)
 
 ### 3.5 Both links up: the default route prefers Ethernet
 
@@ -1519,7 +1523,10 @@ a new key is shown.
 # rm /root/.ssh/authorized_keys; sync
 ```
 
-**Result:** ______________
+**Result:** (2026-12-19) The owner made the claim; its output is not recorded
+here, because it holds the private key. What the claim leaves behind was seen
+in 3.11: the key file, written at the time of the claim, and `-s`. Whether
+the confirming line appeared: ______________
 
 ### 3.10 Password login is refused now
 
@@ -1554,7 +1561,9 @@ then on the board:
 message. `stat` prints `700`; `DROPBEAR_EXTRA_ARGS` now contains `-s` as well
 as `-B`; `authorized_keys` exists.
 
-**Result:** ______________
+**Result:** (2026-12-19) On the board: `700`;
+`DROPBEAR_EXTRA_ARGS=" -B -s"`; `authorized_keys` exists (`-rw-------`,
+`root`, 112 bytes). The login itself was not recorded: ______________
 
 ### 3.12 After a reboot the key still works, with no host-key warning
 
@@ -1744,14 +1753,14 @@ to keep using the board, claim it again as in 3.9.
 | 3.1 First boot: no failed unit; name `devices-controller-<id>` (`<id>`) | PASS |
 | 3.2 Ethernet: speed, DHCP address | |
 | 3.3 Wi-Fi: associated, DHCP address; `wlan1` down | PASS, signal -52 dBm |
-| 3.4 `wlan0` address the same across three reboots (source) | |
+| 3.4 `wlan0` address the same across three reboots (source) | First reading taken; the three reboots not done yet |
 | 3.5 Default route prefers Ethernet, and Wi-Fi takes over without it | |
 | 3.6 Clock synchronised | PASS, over Wi-Fi |
 | 3.7 `.local` name resolves; one mDNS responder; SSH service advertised | PASS, over Wi-Fi |
 | 3.8 Serial login does not claim; `/root` is `700` | PASS |
-| 3.9 First SSH login: key shown once, confirming line seen | |
+| 3.9 First SSH login: key shown once, confirming line seen | Claimed (key file and `-s` seen in 3.11); the claim's output not recorded |
 | 3.10 Password login refused | |
-| 3.11 Key works | |
+| 3.11 Key works | The three checks on the board as expected; the login not recorded |
 | 3.12 Reboot: key accepted, no host-key warning | |
 | 3.13 Name unchanged after the reboot | |
 | 3.14 zram swap: size, lz4 | |
