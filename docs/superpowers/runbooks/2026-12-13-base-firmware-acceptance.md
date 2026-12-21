@@ -1871,8 +1871,9 @@ slot ("the trial"); `devctl-confirm-boot.service` ends the trial once the
 system is up; U-Boot returns to the old slot when the new one cannot be
 loaded, or when three starts in a row were not confirmed. Steps 4.1 to 4.7
 leave the board working; 4.8 to 4.12 break a slot, the environment or `data`
-on purpose and show the way back; 4.13 crashes the kernel and stops systemd.
-Do them in order: each step says which slot runs before and after it.
+on purpose and show the way back; 4.13 crashes the kernel and stops systemd;
+4.14 installs a newer build twice. Do them in order: each step says which
+slot runs before and after it.
 
 **How the trial works** (for reading the outputs below). The U-Boot
 environment holds `devctl_slot` (the slot to start, `A` or `B`),
@@ -2079,6 +2080,7 @@ the image of `update.swu`, the one provisioned in "Before you start".
 | 4.11 | A | B | the image | the image, installed by 4.11 | B, 0, 0 (saved again in full) |
 | 4.12 | B | B | the image, installed by 4.12; its trial ran out | the image | B, 0, 0; `data` new and empty |
 | 4.13 | B | B | the image | the image | B, 0, 0 |
+| 4.14 | B | B | the new build, installed by the first update | the new build, installed by the second update | B, 0, 0 |
 
 ### 4.1 A normal boot writes nothing to the SPI flash
 
@@ -2825,9 +2827,79 @@ power-cycle, and report it.
 **Result:** panic: restart after ______ s; `kill -STOP 1`: ______;
 watchdog: restart after ______ s
 
-**Afterwards.** Remove the update files from `/data`
-(`rm /data/*.swu`, if `data` was not re-created in 4.12) and, on the PC,
-`build/gate4` with the other key pair: `rm -rf build/gate4`.
+### 4.14 SWUpdate works in a folder of its own
+
+This step needs an update file built at or after the commit
+`fix: SWUpdate works in a folder of its own, not in /tmp`. From that commit
+on, `devctl-update` gives SWUpdate a working folder (`TMPDIR`) that only root
+can write, `/run/devctl-update/tmp`, and removes it with the run directory.
+SWUpdate unpacks `sw-description` there and reads it again after checking
+its signature; in `/tmp` it warns that other users could change it (seen in
+4.2). The `devctl-update` that runs is the running slot's, so the new build
+is installed twice: the first update, run by the old `devctl-update`, puts
+it into slot A; the second, run by the new one, is the one checked.
+
+**Before:** slot B runs, no trial. **After:** slot B runs, confirmed; both
+slots hold the new build. If 4.12 re-created `data`, the board is unclaimed:
+claim it again as in 3.9 first (the update file is copied over SSH).
+
+**Do, on the PC** (in the repository):
+
+```sh
+$ make build
+$ cp -L build/tmp/deploy/images/orange-pi-zero-plus/devices-controller-update-orange-pi-zero-plus.swu build/gate4/private-tmp.swu
+$ sha256sum build/gate4/private-tmp.swu
+$ scp -O -i devctl-<id>-id_ed25519 build/gate4/private-tmp.swu root@devices-controller-<id>.local:/data/
+```
+
+**Do, the first update.** On the serial console (slot B runs):
+
+```
+# sha256sum /data/private-tmp.swu
+# devctl-update /data/private-tmp.swu; echo "exit status $?"
+# reboot
+```
+
+Do not press a key. Log in when the board is up:
+
+```
+# cat /proc/cmdline
+# fw_printenv devctl_slot upgrade_available bootcount
+```
+
+**Must see.** The sha256 the PC printed. This run still prints the
+`[check_tmpdir]` warning of 4.2, then `Installed to slot A. Reboot to try
+it.` and `exit status 0`. After the reboot `devctl.slot=A`, and
+`devctl_slot=A`, `upgrade_available=0`, `bootcount=0`: the trial was
+confirmed as in 4.2.
+
+**Do, the second update.** Slot A runs the new build:
+
+```
+# devctl-update /data/private-tmp.swu; echo "exit status $?"
+# ls -d /run/devctl-update
+# fw_printenv devctl_slot upgrade_available bootcount
+# reboot
+```
+
+Do not press a key. When the board is up: `# cat /proc/cmdline` and
+`# fw_printenv devctl_slot upgrade_available bootcount`.
+
+**Must see.** **No** `[check_tmpdir]` line. SWUpdate's lines name the new
+folder: `creating socket at /run/devctl-update/tmp/swupdateprog`,
+`creating socket at /run/devctl-update/tmp/sockinstctrl` and
+`Parsing config file /run/devctl-update/tmp/sw-description`. Then
+`Installed to slot B. Reboot to try it.` and `exit status 0`. `ls` says
+`/run/devctl-update: No such file or directory`: the folder went with the
+run directory. `fw_printenv`: `devctl_slot=B`, `upgrade_available=1`,
+`bootcount=0`. After the reboot `devctl.slot=B`, and `B`, `0`, `0`.
+
+**Result:** first update ______________ second update: no warning
+______ paths under `/run/devctl-update/tmp` ______ run directory gone
+______ confirmed on B ______
+
+**Afterwards.** Remove the update files from `/data` (`rm /data/*.swu`) and,
+on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
 
 ---
 
@@ -2848,3 +2920,4 @@ watchdog: restart after ______ s
 | 4.11 Erased environment: update works, `bootcmd` saved, no bad-CRC warning | |
 | 4.12 Damaged data: degraded trial not confirmed, the board restarts by itself, back to B on the fourth start (starts of A seen) | |
 | 4.13 Panic: restart after ~10 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart | |
+| 4.14 SWUpdate's own folder: no `check_tmpdir` warning, paths under `/run/devctl-update/tmp`, folder removed | |

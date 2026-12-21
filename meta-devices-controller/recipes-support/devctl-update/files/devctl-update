@@ -24,7 +24,13 @@
 #
 # It then runs swupdate with the selection of that slot and no state or
 # transaction markers (they are U-Boot variables this firmware does not use),
-# removes the link and exits with swupdate's status. "Installed to slot X." is
+# and with TMPDIR set to a folder of its own in the run directory, owned by
+# root, mode 0700, and RUNTIME_DIRECTORY unset (SWUpdate would make its sockets
+# there instead): SWUpdate unpacks sw-description into that folder and reads
+# it again after it has checked the signature, and makes its sockets there, so
+# no other user may write there (SWUpdate warns about /tmp, check_tmpdir in
+# its core/util.c). Last it removes that folder with what SWUpdate left in it
+# and the link, and exits with swupdate's status. "Installed to slot X." is
 # printed only when swupdate succeeded and the environment reads back
 # devctl_slot=X, upgrade_available=1. A message states only what the script
 # has seen; when a helper fails, the message gives its exit status and, for
@@ -48,6 +54,7 @@ PUBKEY=${DEVCTL_PUBKEY:-/usr/share/devctl/swupdate-public.pem}
 MOUNTINFO=${DEVCTL_MOUNTINFO:-/proc/self/mountinfo}
 PROC=${DEVCTL_PROC:-/proc}
 LINK=$RUN_DIR/target
+TMP_DIR=$RUN_DIR/tmp
 LOCK=$RUN_DIR.lock
 
 STAGE=checks       # checks, then swupdate once swupdate may have written
@@ -63,15 +70,17 @@ say() {
 	{ printf '%s: %s\n' "$PROG" "$*" >&3; } 3>&2 2>/dev/null || true
 }
 
-# cleanup: removes what this run made: the link, then the run directory. Runs
-# once; signals are ignored from its first line on, so it cannot be
-# interrupted or re-entered. It touches the run directory only when this run
-# made it. The lock is released after it, when this process ends.
+# cleanup: removes what this run made: SWUpdate's folder with what it left in
+# it, the link, then the run directory. Runs once; signals are ignored from its
+# first line on, so it cannot be interrupted or re-entered. It touches the run
+# directory only when this run made it. The lock is released after it, when
+# this process ends.
 cleanup() {
 	trap '' HUP INT TERM QUIT PIPE ALRM
 	[ "$CLEANED" = 1 ] && return 0
 	CLEANED=1
 	if [ "$MADE_DIR" = 1 ]; then
+		rm -rf "$TMP_DIR"
 		rm -f "$LINK"
 		rmdir "$RUN_DIR" 2>/dev/null || say "could not remove $RUN_DIR"
 	fi
@@ -277,12 +286,26 @@ rootdev=$("$SLOT_BIN" rootdev 2>&1) ||
 
 # Under the lock, a run directory can only be left by a run that was stopped
 # before its clean-up (SIGKILL) and whose swupdate, if it started one, has
-# ended (it held the lock until then). It may hold that run's link and
-# nothing else.
+# ended (it held the lock until then). Such a run leaves at most its link,
+# target, and SWUpdate's folder, tmp, with what SWUpdate left in it: they are
+# removed. Anything else in it (another name, a target that is not a symbolic
+# link, a tmp that is not a folder) was put there by something else: the run
+# is refused before anything in it is removed.
 if [ -L "$RUN_DIR" ] || { [ -e "$RUN_DIR" ] && ! [ -d "$RUN_DIR" ]; }; then
 	refuse "$RUN_DIR exists and is not a directory: remove it and try again"
 fi
 if [ -d "$RUN_DIR" ]; then
+	# Every name in it, hidden ones included; a pattern that matches nothing
+	# names nothing that exists and is skipped.
+	for entry in "$RUN_DIR"/* "$RUN_DIR"/.[!.]* "$RUN_DIR"/..?*; do
+		[ -e "$entry" ] || [ -L "$entry" ] || continue
+		case ${entry##*/} in
+		target) [ -L "$entry" ] && continue ;;
+		tmp) [ -d "$entry" ] && ! [ -L "$entry" ] && continue ;;
+		esac
+		refuse "$RUN_DIR exists and holds more than a stopped devctl-update leaves (the link target and the folder tmp): nothing in it was removed; see what it holds, remove it and try again"
+	done
+	rm -rf "$TMP_DIR"
 	rm -f "$LINK"
 	rmdir "$RUN_DIR" 2>/dev/null ||
 		refuse "$RUN_DIR exists and could not be removed (rmdir failed): see what it holds, remove it and try again"
@@ -326,8 +349,14 @@ if [ -n "$SWU_PIDS" ]; then
 	refuse "swupdate is already running (process $SWU_PIDS): not starting a second one; try again when it has finished"
 fi
 
+mkdir -m 0700 "$TMP_DIR" 2>/dev/null || refuse "cannot create $TMP_DIR"
+# SWUpdate makes its sockets in RUNTIME_DIRECTORY rather than in TMPDIR when it
+# is set, even when it is empty (get_ctrl_socket in its ipc/network_ipc.c,
+# get_prog_socket in ipc/progress_ipc.c): one the caller set is not passed on.
+unset RUNTIME_DIRECTORY
+
 STAGE=swupdate
-swupdate -v -M -m -k "$PUBKEY" -e "stable,slot-$other_lower" -i "$FILE"
+TMPDIR=$TMP_DIR swupdate -v -M -m -k "$PUBKEY" -e "stable,slot-$other_lower" -i "$FILE"
 rc=$?
 
 if [ "$rc" -ne 0 ]; then

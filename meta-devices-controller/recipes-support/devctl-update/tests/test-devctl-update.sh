@@ -11,8 +11,11 @@
 #                file: every read fails) and .fail-<name> (reading <name>
 #                fails).
 #   swupdate     logs its arguments, what $DEVCTL_RUN_DIR/target names while
-#                it runs, the mode of the run directory and whether the lock
-#                is held; sources $STUB_HOOKS/swupdate if present; exits with
+#                it runs, the mode of the run directory, whether the lock is
+#                held, the TMPDIR it was given with that folder's mode, owner
+#                and what it holds when swupdate starts, and the
+#                RUNTIME_DIRECTORY it was given ("unset" when it is not set);
+#                sources $STUB_HOOKS/swupdate if present; exits with
 #                $STUB_SWU_RC (default 0) and, when that is 0, writes the
 #                three bootenv variables of the selection it was given into
 #                the stub environment, as SWUpdate does (not when
@@ -43,6 +46,7 @@ ORIG_PATH=$PATH
 REAL_STAT=$(command -v stat)
 REAL_RM=$(command -v rm)
 REAL_RMDIR=$(command -v rmdir)
+REAL_MKDIR=$(command -v mkdir)
 SIGNALS="HUP INT TERM QUIT PIPE ALRM"
 
 pass=0
@@ -137,6 +141,15 @@ echo "swupdate $*" >> "$STUB_LOG"
 	echo "link=$(readlink "$DEVCTL_RUN_DIR/target" 2>/dev/null || echo none)"
 	echo "dirmode=$(stat -c %a "$DEVCTL_RUN_DIR" 2>/dev/null || echo none)"
 	if flock -n "$DEVCTL_RUN_DIR.lock" true; then echo "lock=free"; else echo "lock=held"; fi
+	echo "tmpdir=${TMPDIR:-unset}"
+	echo "tmpmode=$(stat -c %a "${TMPDIR:-/nonexistent}" 2>/dev/null || echo none)"
+	echo "tmpowner=$(stat -c %u "${TMPDIR:-/nonexistent}" 2>/dev/null || echo none)"
+	if [ -d "${TMPDIR:-/nonexistent}" ]; then
+		echo "tmpcontent=$(ls -A "$TMPDIR" | tr '\n' ' ')"
+	else
+		echo "tmpcontent=none"
+	fi
+	echo "runtimedir=${RUNTIME_DIRECTORY-unset}"
 } >> "$STUB_SWU_LOG"
 if [ -f "$STUB_HOOKS/swupdate" ]; then
 	. "$STUB_HOOKS/swupdate"
@@ -298,6 +311,13 @@ check "A to B: swupdate arguments (no markers, public key, slot-b, the file)" \
 check "A to B: the link named rootfs_b's node while swupdate ran" "link=/dev/null" "$(swu_log link)"
 check "A to B: the run directory was owner-only while swupdate ran" "dirmode=700" "$(swu_log dirmode)"
 check "A to B: the lock was held while swupdate ran" "lock=held" "$(swu_log lock)"
+# SWUpdate unpacks sw-description into TMPDIR and reads it again after it has
+# checked the signature: only root may write there (SWUpdate's check_tmpdir
+# warns about /tmp). The folder is the run directory's own.
+check "A to B: swupdate's TMPDIR is the run directory's tmp" "tmpdir=$DEVCTL_RUN_DIR/tmp" "$(swu_log tmpdir)"
+check "A to B: TMPDIR was owner-only while swupdate ran" "tmpmode=700" "$(swu_log tmpmode)"
+check "A to B: TMPDIR belonged to the user running the script" "tmpowner=$(id -u)" "$(swu_log tmpowner)"
+check "A to B: TMPDIR was empty when swupdate started" "tmpcontent=" "$(swu_log tmpcontent)"
 check "A to B: link and run directory gone afterwards" "" "$(leftovers)"
 check "A to B: the lock file is kept, a regular file, owner-only" "600" \
 	"$([ -f "$DEVCTL_RUN_DIR.lock" ] && ! [ -L "$DEVCTL_RUN_DIR.lock" ] && "$REAL_STAT" -c %a "$DEVCTL_RUN_DIR.lock")"
@@ -313,6 +333,54 @@ check "B to A: selection slot-a" "args=-v -M -m -k $PUBKEY -e stable,slot-a -i $
 check "B to A: the link named rootfs_a's node while swupdate ran" "link=/dev/zero" "$(swu_log link)"
 check "B to A: says so" "Installed to slot A. Reboot to try it." "$OUT"
 check "B to A: nothing left" "" "$(leftovers)"
+
+# What SWUpdate leaves in its working folder (its scripts/ and datadst/
+# folders, sw-description when it is stopped) goes with the run directory.
+fresh_env
+cat > "$STUB_HOOKS/swupdate" <<HOOK
+case "\${TMPDIR:-}" in
+"$DEVCTL_RUN_DIR"/*)
+	echo desc > "\$TMPDIR/sw-description"
+	mkdir -p "\$TMPDIR/scripts" "\$TMPDIR/datadst"
+	echo x > "\$TMPDIR/scripts/s"
+	;;
+esac
+HOOK
+run_update "$UPDATE"
+check "files left in TMPDIR: installs" 0 "$RC"
+check "files left in TMPDIR: removed with the run directory" "" "$(leftovers)"
+check "files left in TMPDIR: nothing on stderr" "" "$ERR"
+
+# A TMPDIR the caller set is not passed on: swupdate gets the run's own.
+fresh_env
+mkdir -p "$WORK/extra/caller-tmp"
+tmpdir_was_set=${TMPDIR+set}
+tmpdir_was=${TMPDIR-}
+TMPDIR="$WORK/extra/caller-tmp"
+export TMPDIR
+run_update "$UPDATE"
+if [ "$tmpdir_was_set" = set ]; then TMPDIR=$tmpdir_was; export TMPDIR; else unset TMPDIR; fi
+check "TMPDIR set by the caller: swupdate gets the run's own" "tmpdir=$DEVCTL_RUN_DIR/tmp" "$(swu_log tmpdir)"
+check "TMPDIR set by the caller: installs" 0 "$RC"
+
+# SWUpdate makes its sockets in RUNTIME_DIRECTORY rather than in TMPDIR when it
+# is set, even when it is empty (then at /sockinstctrl): one the caller set (a
+# unit with RuntimeDirectory=, systemd-run) is not passed on.
+fresh_env
+mkdir -p "$WORK/extra/caller-runtime"
+runtime_was_set=${RUNTIME_DIRECTORY+set}
+runtime_was=${RUNTIME_DIRECTORY-}
+RUNTIME_DIRECTORY="$WORK/extra/caller-runtime"
+export RUNTIME_DIRECTORY
+run_update "$UPDATE"
+if [ "$runtime_was_set" = set ]; then
+	RUNTIME_DIRECTORY=$runtime_was
+	export RUNTIME_DIRECTORY
+else
+	unset RUNTIME_DIRECTORY
+fi
+check "RUNTIME_DIRECTORY set by the caller: swupdate runs without it" "runtimedir=unset" "$(swu_log runtimedir)"
+check "RUNTIME_DIRECTORY set by the caller: installs" 0 "$RC"
 
 # An unset upgrade_available is no trial: U-Boot reads it as 0
 # (env_get_ulong(..., 0) in drivers/bootcount/bootcount_env.c) and its
@@ -844,6 +912,18 @@ check "stale run directory: installs" 0 "$RC"
 check "stale run directory: the link named rootfs_b's node" "link=/dev/null" "$(swu_log link)"
 check "stale run directory: nothing left" "" "$(leftovers)"
 
+# Such a run can also leave SWUpdate's working folder, with what SWUpdate had
+# unpacked into it: replaced as well.
+fresh_env
+mkdir -m 0700 "$DEVCTL_RUN_DIR" "$DEVCTL_RUN_DIR/tmp" "$DEVCTL_RUN_DIR/tmp/scripts"
+ln -s /dev/zero "$DEVCTL_RUN_DIR/target"
+echo old > "$DEVCTL_RUN_DIR/tmp/sw-description"
+run_update "$UPDATE"
+check "stale TMPDIR: installs" 0 "$RC"
+check "stale TMPDIR: swupdate got an empty one" "tmpcontent=" "$(swu_log tmpcontent)"
+check "stale TMPDIR: swupdate's is owner-only" "tmpmode=700" "$(swu_log tmpmode)"
+check "stale TMPDIR: nothing left" "" "$(leftovers)"
+
 # A run directory that is a symbolic link, or holds something else: refused,
 # and what is there is left alone.
 fresh_env
@@ -864,9 +944,84 @@ check "run directory holds another file: exit 2" 2 "$RC"
 check "run directory holds another file: swupdate not called" 0 "$(swu_calls)"
 check "run directory holds another file: the file is kept" keep "$(cat "$DEVCTL_RUN_DIR/other")"
 check "run directory holds another file: lock released" free "$(lock_state)"
-check_contains "run directory holds another file: says it could not be removed" "$ERR" \
-	"$DEVCTL_RUN_DIR exists and could not be removed"
+check_contains "run directory holds another file: says it holds more than a stopped run leaves" "$ERR" \
+	"$DEVCTL_RUN_DIR exists and holds more than a stopped devctl-update leaves"
+check_contains "run directory holds another file: says nothing was removed" "$ERR" "nothing in it was removed"
 check_lacks "run directory holds another file: names no cause" "$ERR" "interrupted"
+
+# names_in <directory>: every name under it, hidden ones included, sorted, on
+# one line.
+names_in() { (cd "$1" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//'); }
+
+# The same with a stopped run's link and SWUpdate's folder next to that file:
+# the folder is not removed either, so what it holds can still be looked at. (A
+# run directory such as / holds a tmp among much else: it is not removed.)
+fresh_env
+mkdir -m 0700 "$DEVCTL_RUN_DIR" "$DEVCTL_RUN_DIR/tmp"
+echo old > "$DEVCTL_RUN_DIR/tmp/sw-description"
+ln -s /dev/zero "$DEVCTL_RUN_DIR/target"
+echo keep > "$DEVCTL_RUN_DIR/other"
+run_update "$UPDATE"
+check "run directory holds another file and tmp: exit 2" 2 "$RC"
+check "run directory holds another file and tmp: swupdate not called" 0 "$(swu_calls)"
+check "run directory holds another file and tmp: nothing in it removed" \
+	"other target tmp tmp/sw-description" "$(names_in "$DEVCTL_RUN_DIR")"
+check "run directory holds another file and tmp: the folder's file unchanged" old \
+	"$(cat "$DEVCTL_RUN_DIR/tmp/sw-description")"
+check "run directory holds another file and tmp: lock released" free "$(lock_state)"
+check_contains "run directory holds another file and tmp: says nothing was removed" "$ERR" "nothing in it was removed"
+
+# A hidden name counts as well.
+fresh_env
+mkdir -m 0700 "$DEVCTL_RUN_DIR" "$DEVCTL_RUN_DIR/tmp"
+echo old > "$DEVCTL_RUN_DIR/tmp/sw-description"
+echo keep > "$DEVCTL_RUN_DIR/.hidden"
+run_update "$UPDATE"
+check "run directory holds a hidden file: exit 2" 2 "$RC"
+check "run directory holds a hidden file: nothing in it removed" \
+	".hidden tmp tmp/sw-description" "$(names_in "$DEVCTL_RUN_DIR")"
+
+# This script makes target only as a symbolic link and tmp only as a folder:
+# anything else under those names was put there by something else.
+fresh_env
+mkdir -m 0700 "$DEVCTL_RUN_DIR"
+mkdir -p "$WORK/extra/elsewhere-tmp"
+echo keep > "$WORK/extra/elsewhere-tmp/sw-description"
+ln -s "$WORK/extra/elsewhere-tmp" "$DEVCTL_RUN_DIR/tmp"
+run_update "$UPDATE"
+check "tmp is a symbolic link: exit 2" 2 "$RC"
+check "tmp is a symbolic link: swupdate not called" 0 "$(swu_calls)"
+check "tmp is a symbolic link: the link is kept" "$WORK/extra/elsewhere-tmp" "$(readlink "$DEVCTL_RUN_DIR/tmp")"
+check "tmp is a symbolic link: what it points to is kept" keep "$(cat "$WORK/extra/elsewhere-tmp/sw-description")"
+
+fresh_env
+mkdir -m 0700 "$DEVCTL_RUN_DIR"
+echo keep > "$DEVCTL_RUN_DIR/target"
+run_update "$UPDATE"
+check "target is a regular file: exit 2" 2 "$RC"
+check "target is a regular file: swupdate not called" 0 "$(swu_calls)"
+check "target is a regular file: the file is kept" keep "$(cat "$DEVCTL_RUN_DIR/target")"
+
+# SWUpdate's folder cannot be made: refused before swupdate starts, and the
+# link and the run directory are removed.
+fresh_env
+mkdir -p "$WORK/state/mkdirbin"
+cat > "$WORK/state/mkdirbin/mkdir" <<STUB
+#!/bin/sh
+case " \$* " in
+*" $DEVCTL_RUN_DIR/tmp "*)
+	echo "mkdir: cannot create directory" >&2
+	exit 1
+	;;
+esac
+exec "$REAL_MKDIR" "\$@"
+STUB
+chmod +x "$WORK/state/mkdirbin/mkdir"
+PATH="$WORK/state/mkdirbin:$PATH"
+run_update "$UPDATE"
+PATH="$WORK/bin:$ORIG_PATH"
+refused "TMPDIR cannot be created"
+check_contains "TMPDIR cannot be created: says so" "$ERR" "cannot create $DEVCTL_RUN_DIR/tmp"
 
 # --- Signals: everything this run made is removed, and it says what is true ---
 
@@ -918,6 +1073,18 @@ STUB
 	check "SIG$sig while the link is checked: swupdate not called" 0 "$(swu_calls)"
 	check "SIG$sig while the link is checked: link and run directory removed (the lock file is kept)" "" "$(leftovers)"
 done
+
+# A signal while swupdate runs: what it unpacked into TMPDIR is removed too.
+fresh_env
+cat > "$STUB_HOOKS/swupdate" <<HOOK
+case "\${TMPDIR:-}" in
+"$DEVCTL_RUN_DIR"/*) echo desc > "\$TMPDIR/sw-description" ;;
+esac
+kill -TERM \$(cat "$WORK/state/pid")
+HOOK
+run_update "$UPDATE"
+check "SIGTERM during swupdate, a file in TMPDIR: exit non-zero" 1 "$([ "$RC" -ne 0 ] && echo 1 || echo 0)"
+check "SIGTERM during swupdate, a file in TMPDIR: nothing left" "" "$(leftovers)"
 
 # The clean-up runs once and a second signal does not interrupt it: SIGTERM
 # while swupdate runs, then SIGHUP while the clean-up removes the link.
