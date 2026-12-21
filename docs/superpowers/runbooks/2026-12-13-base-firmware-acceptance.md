@@ -8,10 +8,10 @@ output), and take it back to the builder.
 Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
 2026-12-16; 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11
-and 3.12, and 4.1 to 4.3 on 2026-12-19. Their results below are taken from
-the console output of those runs. Nothing else in this runbook has been run
-on the board yet. "Must see" says what the design expects; "Result" is for
-what you actually saw.
+and 3.12, and 4.1 to 4.3 on 2026-12-19; 4.14, before 4.4, on 2026-12-21.
+Their results below are taken from the console output of those runs.
+Nothing else in this runbook has been run on the board yet. "Must see" says
+what the design expects; "Result" is for what you actually saw.
 
 Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 (sections 8.2, 8.4, 8.5 and 9), plan `docs/superpowers/plans/2026-12-13-base-firmware.md`.
@@ -28,11 +28,11 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4) |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
-| Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged) |
+| Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged); image of `3ec1bbb` from 3.19 on; image of `912550a` from 4.14 on, installed by update (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
-| Image size (bytes), `.squashfs` | 46297088 (`cb841a7`, `b67edde`); 46301184 (`70b4523`) |
+| Image size (bytes), `.squashfs` | 46297088 (`cb841a7`, `b67edde`); 46301184 (`70b4523`, `912550a`) |
 | Update file sha256 (stage 4) | |
 | Transfer time over the serial line (2.2), speed used | about 16 minutes at 500000 (the sender's figure: 47470 bytes/s); no stopwatch time recorded |
 | Speed shown by TFTP (2.3) | |
@@ -1863,8 +1863,10 @@ and `0` tagged `kernel[`. Which lines the 84 are: ______________
 ## Stage 4: updates
 
 "Before you start" and 4.1 to 4.3 were done on 2026-12-19, with the build of
-`3ec1bbb`; nothing after 4.3 has been run on the board yet. It checks the
-update path:
+`3ec1bbb`. On 2026-12-21 4.14 was run next, before 4.4, with the build of
+`912550a`, and the update files of "Before you start" were made again from
+that build (step 5). Nothing else after 4.3 has been run on the board yet.
+It checks the update path:
 `devctl-update` writes a signed update file into the slot that is not
 running and sets the U-Boot environment so that the next start tries that
 slot ("the trial"); `devctl-confirm-boot.service` ends the trial once the
@@ -2016,6 +2018,15 @@ error after it, a second save (the return) and the other slot starting. With
    Four different values: `update.swu` (as noted in 3), `one-byte.swu`,
    `other-key.swu`, `broken-init.swu`.
 
+   (2026-12-21, after 4.14: made again on the PC from the build of
+   `912550a`, for 4.4 to 4.13; the files of 2026-12-19 are kept in
+   `build/gate4/old-3ec1bbb`. `update.swu` is the same file as 4.14's
+   `private-tmp.swu`; `cmp -l` printed `20000001 164 165`; the signature
+   of `other-key.swu` verifies only with the other key, that of the other
+   three only with the development key; the image in `broken-init.swu` has
+   the broken init. Checksums not written here: that build holds the
+   owner's Wi-Fi credentials.)
+
 6. **Copy the update files to the board.** The board has no SFTP server
    (Dropbear only), and OpenSSH's `scp` uses SFTP unless told otherwise:
    use `scp -O` (the old SCP protocol). From the repository on the PC:
@@ -2081,6 +2092,10 @@ the image of `update.swu`, the one provisioned in "Before you start".
 | 4.12 | B | B | the image, installed by 4.12; its trial ran out | the image | B, 0, 0; `data` new and empty |
 | 4.13 | B | B | the image | the image | B, 0, 0 |
 | 4.14 | B | B | the new build, installed by the first update | the new build, installed by the second update | B, 0, 0 |
+
+4.14 was run between 4.3 and 4.4 (2026-12-21). From 4.4 on, "the image" is
+the build of `912550a`, which 4.14 put into both slots, and the update files
+are the ones made again from it ("Before you start", step 5).
 
 ### 4.1 A normal boot writes nothing to the SPI flash
 
@@ -2894,12 +2909,18 @@ folder: `creating socket at /run/devctl-update/tmp/swupdateprog`,
 run directory. `fw_printenv`: `devctl_slot=B`, `upgrade_available=1`,
 `bootcount=0`. After the reboot `devctl.slot=B`, and `B`, `0`, `0`.
 
-**Result:** first update ______________ second update: no warning
-______ paths under `/run/devctl-update/tmp` ______ run directory gone
-______ confirmed on B ______
+**Result:** (2026-12-21, build of `912550a`, run between 4.3 and 4.4) first
+update: its output not recorded; after the reboot `devctl.slot=A`,
+`devctl_slot=A`, `upgrade_available=0`, `bootcount=0`: confirmed. Second
+update: no warning: not recorded; paths under `/run/devctl-update/tmp`: not
+recorded (its output was not recorded; 4.4's first update is run by the same
+`devctl-update`); run directory gone: yes, `/run/devctl-update: No such file
+or directory`; confirmed on B: yes, `devctl.slot=B`, `B`, `0`, `0`
+(`fw_printenv` before the reboot not recorded).
 
 **Afterwards.** Remove the update files from `/data` (`rm /data/*.swu`) and,
 on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
+(2026-12-21: left for the end of stage 4, since 4.4 to 4.13 came after.)
 
 ---
 
@@ -2920,4 +2941,4 @@ on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
 | 4.11 Erased environment: update works, `bootcmd` saved, no bad-CRC warning | |
 | 4.12 Damaged data: degraded trial not confirmed, the board restarts by itself, back to B on the fourth start (starts of A seen) | |
 | 4.13 Panic: restart after ~10 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart | |
-| 4.14 SWUpdate's own folder: no `check_tmpdir` warning, paths under `/run/devctl-update/tmp`, folder removed | |
+| 4.14 SWUpdate's own folder: no `check_tmpdir` warning, paths under `/run/devctl-update/tmp`, folder removed | Run before 4.4 (`912550a`): folder removed, confirmed on A and then on B; the warning and the paths not recorded (to be read from 4.4's first update) |
