@@ -2024,8 +2024,9 @@ error after it, a second save (the return) and the other slot starting. With
    `private-tmp.swu`; `cmp -l` printed `20000001 164 165`; the signature
    of `other-key.swu` verifies only with the other key, that of the other
    three only with the development key; the image in `broken-init.swu` has
-   the broken init. Checksums not written here: that build holds the
-   owner's Wi-Fi credentials.)
+   the broken init. Copied to the board as in 6, with `private-tmp.swu`:
+   the board's `sha256sum` of the five files matched the PC's. Checksums
+   not written here: that build holds the owner's Wi-Fi credentials.)
 
 6. **Copy the update files to the board.** The board has no SFTP server
    (Dropbear only), and OpenSSH's `scp` uses SFTP unless told otherwise:
