@@ -8,7 +8,8 @@ output), and take it back to the builder.
 Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
 2026-12-16; 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11
-and 3.12, and 4.1 to 4.3 on 2026-12-19; 4.14, before 4.4, on 2026-12-21.
+and 3.12, and 4.1 to 4.3 on 2026-12-19; 4.14, before 4.4, and part 1 of 4.4
+on 2026-12-21.
 Their results below are taken from the console output of those runs.
 Nothing else in this runbook has been run on the board yet. "Must see" says
 what the design expects; "Result" is for what you actually saw.
@@ -28,7 +29,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4) |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4), 4.4 part 1 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged); image of `3ec1bbb` from 3.19 on; image of `912550a` from 4.14 on, installed by update (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1865,7 +1866,8 @@ and `0` tagged `kernel[`. Which lines the 84 are: ______________
 "Before you start" and 4.1 to 4.3 were done on 2026-12-19, with the build of
 `3ec1bbb`. On 2026-12-21 4.14 was run next, before 4.4, with the build of
 `912550a`, and the update files of "Before you start" were made again from
-that build (step 5). Nothing else after 4.3 has been run on the board yet.
+that build (step 5); part 1 of 4.4 followed. Nothing else after 4.3 has been
+run on the board yet.
 It checks the update path:
 `devctl-update` writes a signed update file into the slot that is not
 running and sets the U-Boot environment so that the next start tries that
@@ -2304,7 +2306,14 @@ Anything else (for example `devctl_slot=B` with `upgrade_available=0`, or
 `/run/devctl-update` still there once `pidof` prints nothing) is a fault:
 copy the outputs.
 
-**Result:** part 1 ______________ part 2: case ______________
+**Result:** part 1 PASS (2026-12-21, build of `912550a`, from slot B over
+SSH): SWUpdate's lines with `Verified OK` and `Installing STREAM`, no
+`[check_tmpdir]` line (see 4.14), `Installed to slot A. Reboot to try it.`,
+`exit status 0`, `devctl_slot=A`, `upgrade_available=1`, `bootcount=0`;
+after the reboot `devctl.slot=A`,
+`confirm-boot: slot A confirmed: upgrade_available=0, bootcount=0`, and `A`,
+`0`, `0`. The line `ssh` printed at the reboot not recorded. part 2: case
+______________
 
 ### 4.5 Two updates without a reboot: the second refuses
 
@@ -2913,11 +2922,15 @@ run directory. `fw_printenv`: `devctl_slot=B`, `upgrade_available=1`,
 **Result:** (2026-12-21, build of `912550a`, run between 4.3 and 4.4) first
 update: its output not recorded; after the reboot `devctl.slot=A`,
 `devctl_slot=A`, `upgrade_available=0`, `bootcount=0`: confirmed. Second
-update: no warning: not recorded; paths under `/run/devctl-update/tmp`: not
-recorded (its output was not recorded; 4.4's first update is run by the same
-`devctl-update`); run directory gone: yes, `/run/devctl-update: No such file
-or directory`; confirmed on B: yes, `devctl.slot=B`, `B`, `0`, `0`
-(`fw_printenv` before the reboot not recorded).
+update: its output not recorded; run directory gone: yes,
+`/run/devctl-update: No such file or directory`; confirmed on B: yes,
+`devctl.slot=B`, `B`, `0`, `0` (`fw_printenv` before the reboot not
+recorded). The warning and the paths were read from 4.4's first update
+instead (2026-12-21, from slot B, run by the same `devctl-update`): no
+`[check_tmpdir]` line; `creating socket at
+/run/devctl-update/tmp/swupdateprog` and `.../tmp/sockinstctrl`, `Parsing
+config file /run/devctl-update/tmp/sw-description`, the two sockets unlinked
+there at the end.
 
 **Afterwards.** Remove the update files from `/data` (`rm /data/*.swu`) and,
 on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
@@ -2932,7 +2945,7 @@ on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
 | 4.1 Three boots: `md5sum /dev/mtd0` identical | PASS |
 | 4.2 Install to B: `Installed to slot B`; trial `bootcount=1`; confirmed, `upgrade_available=0` | PASS; U-Boot's save lines not recorded; SWUpdate warns that `/tmp` is not private |
 | 4.3 After the update: key, host key, name, Wi-Fi, `/etc` and `/root` marks kept | PASS on the board's side; the login not recorded |
-| 4.4 Update over SSH: back on A, confirmed; dropped session: which case | |
+| 4.4 Update over SSH: back on A, confirmed; dropped session: which case | Part 1 PASS: back on A, confirmed; part 2 not run yet |
 | 4.5 Second `devctl-update` before a reboot refused (status 2) | |
 | 4.6 Other key refused, slot A untouched; one byte changed refused, environment unchanged | |
 | 4.7 `swupdate` units disabled and inactive; only port 22 open (and 53 on loopback) | |
@@ -2942,4 +2955,4 @@ on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
 | 4.11 Erased environment: update works, `bootcmd` saved, no bad-CRC warning | |
 | 4.12 Damaged data: degraded trial not confirmed, the board restarts by itself, back to B on the fourth start (starts of A seen) | |
 | 4.13 Panic: restart after ~10 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart | |
-| 4.14 SWUpdate's own folder: no `check_tmpdir` warning, paths under `/run/devctl-update/tmp`, folder removed | Run before 4.4 (`912550a`): folder removed, confirmed on A and then on B; the warning and the paths not recorded (to be read from 4.4's first update) |
+| 4.14 SWUpdate's own folder: no `check_tmpdir` warning, paths under `/run/devctl-update/tmp`, folder removed | PASS on what was recorded (`912550a`, run before 4.4): folder removed, confirmed on A and then on B; no warning and the paths under `/run/devctl-update/tmp` seen on 4.4's first update (same `devctl-update`); 4.14's own update output not recorded |
