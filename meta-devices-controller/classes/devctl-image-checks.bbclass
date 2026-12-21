@@ -341,20 +341,135 @@ devctl_check_wifi_driver() {
 # modprobe.d file, which kmod reads whoever loads the module, sets the
 # module's parameter rtw_drv_log_level to 2: errors only. The parameter can
 # be changed on a running board, in /sys/module/8189fs/parameters.
+#
+# The check reads the modprobe.d files as kmod 34 does (libkmod/libkmod.c and
+# libkmod/libkmod-config.c) and fails unless the last rtw_drv_log_level that
+# kmod passes to 8189fs is 2:
+#   - kmod looks in /etc/modprobe.d, /run/modprobe.d,
+#     /usr/local/lib/modprobe.d, ${nonarch_base_libdir}/modprobe.d (its
+#     distconfdir) and /lib/modprobe.d, in that order, at the names that end
+#     in .conf and do not start with "."; it follows a link and skips a
+#     directory;
+#   - a name in an earlier directory hides the same name in a later one: a
+#     file in /etc replaces the image's file of that name;
+#   - it reads the files in the order of their names (strcmp), whatever their
+#     directory, and passes every "options 8189fs" line on in that order, so
+#     a later value wins (the kernel treats "-" in a parameter name as "_");
+#   - it reads a line as freadline_wrapped (shared/util.c) does: a "\" at the
+#     end of a line joins the next line to it, and a "\" before any other
+#     character stands for that character ("\\" for "\", "\_" for "_").
+# A link to /dev/null is read as an empty file: it sets nothing and hides the
+# files of its name (a link there in place of the image's 8189fs.conf leaves
+# no line that sets the level). A name that leads to any other path that is
+# no file in the image (a file only the board has) is a problem: what kmod
+# reads there cannot be told here. Not looked at: the kernel command line
+# (kmod adds 8189fs.<parameter>= from it last; it comes from the U-Boot
+# environment) and files changed on the board in the /etc overlay.
 devctl_check_wifi_driver_log() {
-	quiet=""
-	for dir in ${sysconfdir}/modprobe.d ${nonarch_base_libdir}/modprobe.d; do
-		for conf in $(devctl_image_path $dir)/*.conf; do
-			if [ -f "$conf" ] && [ ! -L "$conf" ] && grep -Eq '^options[[:space:]]+8189fs[[:space:]](.*[[:space:]])?rtw_drv_log_level=2([[:space:]]|$)' "$conf"; then
-				quiet="$quiet $dir/$(basename "$conf")"
+	seen=/
+	conf_files=""
+	for dir in ${sysconfdir}/modprobe.d /run/modprobe.d /usr/local/lib/modprobe.d ${nonarch_base_libdir}/modprobe.d /lib/modprobe.d; do
+		hostdir=$(devctl_image_path $dir)
+		[ -d "$hostdir" ] || continue
+		for entry in "$hostdir"/*.conf; do
+			# -L first: -e would follow a link on the build host.
+			[ -L "$entry" ] || [ -e "$entry" ] || continue
+			name=$(basename "$entry")
+			case "$seen" in
+			*/"$name"/*) continue ;;
+			esac
+			file=$(devctl_image_path "$dir/$name")
+			if [ -d "$file" ]; then
+				bbplain "devctl-image-checks: $dir/$name: a directory, which kmod skips"
+				continue
+			fi
+			seen="$seen$name/"
+			if [ -f "$file" ]; then
+				# name/path: no file name holds a "/".
+				conf_files="$conf_files$name/$file
+"
+			elif [ "$(devctl_image_name "$file")" = /dev/null ]; then
+				bbplain "devctl-image-checks: $dir/$name: a link to /dev/null, read as empty"
+			else
+				devctl_check_failed "$dir/$name leads to $(devctl_image_name "$file"), which is no file in the image: kmod reads that and no other file named $name, and what it holds cannot be told here"
 			fi
 		done
 	done
-	if [ -n "$quiet" ]; then
-		bbplain "devctl-image-checks: modprobe.d files with 8189fs rtw_drv_log_level=2:$quiet"
-	else
-		bbplain "devctl-image-checks: modprobe.d files with 8189fs rtw_drv_log_level=2: none"
-		devctl_check_failed "no file in ${sysconfdir}/modprobe.d or ${nonarch_base_libdir}/modprobe.d has \"options 8189fs rtw_drv_log_level=2\": the Wi-Fi driver logs at its default level, information"
+	result=$(printf '%s' "$conf_files" | LC_ALL=C sort -t/ -k1,1 | cut -d/ -f2- | awk -v root="${IMAGE_ROOTFS}" '
+		{
+			file = $0
+			name = substr(file, length(root) + 1)
+			files = files fsep name
+			fsep = " "
+			n = 0
+			while ((getline raw < file) > 0) {
+				n++
+				start = n
+				line = ""
+				while (1) {
+					more = 0
+					len = length(raw)
+					for (j = 1; j <= len; j++) {
+						c = substr(raw, j, 1)
+						if (c == "\\") {
+							if (j == len) {
+								more = 1
+								break
+							}
+							j++
+							c = substr(raw, j, 1)
+						}
+						line = line c
+					}
+					if (!more || (getline raw < file) <= 0)
+						break
+					n++
+				}
+				if (line == "" || substr(line, 1, 1) == "#")
+					continue
+				sub(/^[ \t]+/, "", line)
+				k = split(line, w, /[ \t]+/)
+				mod = w[2]
+				gsub(/-/, "_", mod)
+				if (w[1] != "options" || mod != "8189fs")
+					continue
+				shown = shown lsep name ":" start ": " line
+				lsep = "; "
+				for (i = 3; i <= k; i++) {
+					p = w[i]
+					gsub(/"/, "", p)
+					eq = index(p, "=")
+					pname = eq ? substr(p, 1, eq - 1) : p
+					gsub(/-/, "_", pname)
+					if (pname == "rtw_drv_log_level") {
+						last = eq ? substr(p, eq + 1) : ""
+						where = name ":" start
+					}
+				}
+			}
+			close(file)
+		}
+		END {
+			print "files " files
+			print "shown " shown
+			if (where != "")
+				print "last " last " " where
+		}
+	')
+	files=$(printf '%s\n' "$result" | sed -n 's/^files //p')
+	shown=$(printf '%s\n' "$result" | sed -n 's/^shown //p')
+	last=$(printf '%s\n' "$result" | sed -n 's/^last //p')
+	bbplain "devctl-image-checks: modprobe.d files kmod reads, in its order: ${files:-none}"
+	bbplain "devctl-image-checks: options lines for 8189fs in them: ${shown:-none}"
+	if [ -z "$last" ]; then
+		devctl_check_failed "no options line for 8189fs in the modprobe.d files kmod reads sets rtw_drv_log_level: the Wi-Fi driver logs at its default level, information"
+		return 0
+	fi
+	value=${last%% *}
+	where=${last#* }
+	bbplain "devctl-image-checks: rtw_drv_log_level that kmod passes to 8189fs: '$value', set last in $where"
+	if [ "$value" != 2 ]; then
+		devctl_check_failed "kmod passes rtw_drv_log_level=$value to 8189fs, set last in $where: the Wi-Fi driver must log errors only (2)"
 	fi
 }
 
