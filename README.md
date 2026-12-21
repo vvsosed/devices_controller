@@ -27,8 +27,9 @@ Hardware acceptance runbook:
 
 ## Build status
 
-Every statement about the board here is one of two kinds: "the build checks
-this", or "not yet verified on hardware".
+Every statement about the board here is one of three kinds: "the build checks
+this", a result the runbook records (with its step), or "not yet verified on
+hardware".
 
 **Checked by `make test` on the build host (no board needed):**
 
@@ -50,16 +51,23 @@ this", or "not yet verified on hardware".
   pre-init is the first program the kernel starts; `/data` exists as an empty
   mount point; the U-Boot environment tools have their flash layout and the
   default environment; the Wi-Fi driver is built, set to load and set to log
-  errors only; journald is the only log daemon; Dropbear is configured as an
+  errors only (the level kmod will pass to it, with modprobe.d read as kmod
+  reads it); journald is the only log daemon; Dropbear is configured as an
   unclaimed device; the SquashFS is gzip-compressed;
 - the Wi-Fi credentials file (see below) is validated, and the placeholder
   network an image without it carries is turned off;
 - the update file is signed.
 
-**Verified on the board: nothing yet.** None of the runbook's stages has been
-run. A successful build proves nothing about the board. The owner runs the
-runbook (stages 0 to 4, four gates); its result fields are empty until then.
-A claim about the board in any other document needs a runbook result.
+**Verified on the board: what the runbook records.** A successful build
+proves nothing about the board. The owner runs the runbook (stages 0 to 4,
+four gates); its results header and its gate summaries say what was run on
+the board and what was seen. As of 2026-12-19: gate 1 is passed (stages 0
+and 1). The runbook has entries for every step of stage 2 but 2.3
+(provisioning over the network), for every step of stage 3 but 3.2 and 3.5
+(Ethernet) and the optional 3.16, and for 4.1 to 4.3; some of them say what
+was not recorded. Gates 2, 3 and 4 are not passed yet. A step without a
+result there is not verified, and a claim about the board in any other
+document needs a runbook result.
 
 ## Prerequisites
 
@@ -73,8 +81,9 @@ On the PC at the bench (from the runbook, "Before you start"):
 - `sunxi-tools` for `sunxi-fel`. Use a recent build: older packaged versions
   may not know the H5's SPI flash settings.
 - `picocom`, the serial terminal.
-- `lrzsz`, for Y-modem transfers (`sb`; some distributions name it `lsb` or
-  `lrzsz-sb`).
+- `lrzsz`, for Y-modem transfers. Its sender is `sb`; some distributions
+  install it under another name, such as `lsb` or `lrzsz-sb` (Arch, Manjaro):
+  use that name in the picocom command below, with `--ymodem` kept.
 - Stage 2 over the network: a TFTP server (the runbook uses `dnsmasq`).
 - Stage 3: an SSH client, and a way to resolve `.local` names (Avahi with
   `nss-mdns`, systemd-resolved with mDNS on, or macOS/Windows built in).
@@ -170,7 +179,8 @@ overlays, the SSH host keys and the claimed key, the hostname, and the
 update files you copy to the board. `/var/log` is in RAM. The environment
 variables U-Boot keeps in flash are `devctl_slot` (`A` or `B`),
 `upgrade_available`, `bootcount` and `bootlimit` (3). A normal boot writes
-nothing to the flash (not yet verified on hardware: runbook 4.1).
+nothing to the flash (runbook 4.1: PASS, the flash's checksum the same after
+three boots).
 
 ## Flashing U-Boot
 
@@ -258,8 +268,14 @@ Both routes erase the whole disk and ask you to type `ERASE` first
 **Over the serial line** (runbook 2.2). picocom at 115200, as in the runbook:
 
 ```sh
-picocom -b 115200 --send-cmd 'sb -vv' /dev/ttyUSB0
+picocom -b 115200 --send-cmd 'sb --ymodem -k -vv' /dev/ttyUSB0
 ```
+
+`--ymodem` matters whenever the sender is not called `sb`: it picks its
+protocol from its name and otherwise starts as a Z-modem sender. The PC then
+reports `Transfer complete`, but U-Boot prints `Timed out` and
+`## Binary (ymodem) download aborted`. `-k` sends 1 KiB blocks instead of
+128-byte ones.
 
 At the U-Boot prompt:
 
@@ -270,10 +286,12 @@ run provision_ssd
 and follow the prompts: switch picocom to 1500000 baud when asked, send
 `devices-controller-image-orange-pi-zero-plus.squashfs` with `C-a C-s`, switch
 back to 115200. If the transfer fails at 1500000, nothing was written; set
-`setenv devctl_baud 115200` and run it again. Estimate, from runbook 2.2: at
-115200 baud the transfer runs at about 11 KB/s, roughly 1.5 minutes per MB of
-image. At 1500000 baud the runbook gives no estimate. No transfer has been
-timed on the board; the runbook has a field for it.
+`setenv devctl_baud 115200` and run it again. On the board (runbook 2.2) the
+image went over at 500000 baud in about 16 minutes (the sender's figure,
+about 47 KB/s; not timed with a stopwatch). At 115200
+baud the runbook estimates about 11 KB/s, roughly 1.5 minutes per MB of
+image; at 1500000 it gives no estimate. Neither speed has been timed on the
+board.
 
 **Over the network** (runbook 2.3). The PC serves the image by TFTP (the
 runbook's `dnsmasq` command line), the board gets an address by DHCP:
@@ -284,8 +302,9 @@ run provision_ssd_net
 ```
 
 Wrong input writes nothing: a wrong confirmation word, a cancelled transfer, a
-file that is not a SquashFS image, or two USB drives (runbook 2.4; not yet
-verified on hardware).
+file that is not a SquashFS image, or two USB drives (runbook 2.4: PASS for
+all four). After a cancelled transfer U-Boot did not answer Esc until the
+board was power-cycled.
 
 ## First login and the SSH claim
 
@@ -314,7 +333,12 @@ new key (runbook 3.17).
 On a degraded boot (`/data` not mounted) SSH is refused and the serial console
 works (runbook 3.18, below).
 
-All of this is not yet verified on hardware (runbook stage 3).
+On the board (runbook stage 3): the name (3.1, 3.13), the serial console not
+claiming (3.8), password login refused after the claim (3.10) and the
+degraded boot (3.18) are PASS. The device was claimed (3.9), but the claim's
+own output, the confirming line included, was not recorded, nor were the
+logins of 3.11 and 3.12. Lost-key recovery (3.17): the old key is refused, the
+new one works. Ethernet (3.2, 3.5) has not been run.
 
 ## Updating, and how rollback works
 
@@ -346,8 +370,11 @@ anyone there (SSH is off in a degraded boot); after three such starts U-Boot
 returns to the old slot. So an update that breaks `/data` rolls back by
 itself. U-Boot is never updated by an update file.
 
-Rollback, the refusals, the power cut and an erased environment are runbook
-stage 4 (4.1 to 4.13); none has been run on the board.
+Updates are runbook stage 4 (4.1 to 4.14). On the board: 4.1 (a normal boot
+writes nothing to the flash) and 4.2 (install into the other slot, its trial
+and confirmation) are PASS, and 4.3 (the claim, the name, Wi-Fi and `/etc`
+kept) is PASS on the board's side. 4.4 to 4.14, among them rollback, the
+refusals, the power cut and an erased environment, have not been run yet.
 
 ## Recovery
 
@@ -384,5 +411,5 @@ stage 4 (4.1 to 4.13); none has been run on the board.
   slot. A power cut right after an install can leave a damaged new slot, which
   U-Boot's roll-back covers (runbook 4.10 checks the power cut during the
   write).
-- Everything about the board's behaviour rests on the runbook, which has not
-  been run.
+- Everything about the board's behaviour rests on the runbook, which has been
+  run only in part (see "Build status").
