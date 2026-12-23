@@ -9,8 +9,8 @@ Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
 2026-12-16; 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11
 and 3.12, and 4.1 to 4.3 on 2026-12-19; 4.14, before 4.4, and part 1 of 4.4
-on 2026-12-21; part 2 of 4.4 reported on 2026-12-23; 4.5 on 2026-12-23,
-run by Claude Code over SSH from the PC.
+on 2026-12-21; part 2 of 4.4 reported on 2026-12-23; 4.5 to 4.7 on
+2026-12-23, run by Claude Code over SSH from the PC.
 Their results below are taken from the console output of those runs.
 Nothing else in this runbook has been run on the board yet. "Must see" says
 what the design expects; "Result" is for what you actually saw.
@@ -30,7 +30,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4), 4.4 part 1; 2026-12-23: 4.4 part 2 (date reported), 4.5 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4), 4.4 part 1; 2026-12-23: 4.4 part 2 (date reported), 4.5 to 4.7 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged); image of `3ec1bbb` from 3.19 on; image of `912550a` from 4.14 on, installed by update (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1867,7 +1867,7 @@ and `0` tagged `kernel[`. Which lines the 84 are: ______________
 "Before you start" and 4.1 to 4.3 were done on 2026-12-19, with the build of
 `3ec1bbb`. On 2026-12-21 4.14 was run next, before 4.4, with the build of
 `912550a`, and the update files of "Before you start" were made again from
-that build (step 5); 4.4 and 4.5 followed. Nothing else after 4.3 has been
+that build (step 5); 4.4 to 4.7 followed. Nothing else after 4.3 has been
 run on the board yet.
 It checks the update path:
 `devctl-update` writes a signed update file into the slot that is not
@@ -2423,7 +2423,23 @@ the damaged image, and nothing points at it.
 **Must see.** No save before the countdown; the board starts slot B
 (`devctl.slot=B` in `/proc/cmdline`).
 
-**Result:** other key ______________ one byte ______________
+**Result:** other key PASS (2026-12-23, build of `912550a`, from slot B; run
+by Claude Code over SSH from the PC, the serial console not read; the
+`sha256sum` of both files matched the PC's first): `Error Verifying Data`,
+`EVP_DigestVerifyFinal failed, error 0x200008a 0`, `Compatible SW not found`,
+`Error happened. Not installing ...`, one line more not listed above,
+`swupdate_image_write failed: Broken pipe` (the side that sends the file,
+after the installer had stopped reading it), `SWUpdate *failed* !`, then
+`devctl-update: swupdate failed (exit 1); the U-Boot environment still boots slot B (devctl_slot=B, upgrade_available=0); slot A may hold a partial image`,
+`exit status 1`; `B`, `0`, `0`; the two `md5sum` equal. one byte PASS:
+`Verified OK`, `Installing STREAM`, `HASH mismatch` with `<expected>` equal
+to the sha256 of the image (the PC's), `Installer for raw not successful !`,
+`Error streaming devices-controller-image-orange-pi-zero-plus.squashfs`,
+`Error happened. Not installing ...`, `SWUpdate *failed* !`, the same two
+last lines, `exit status 1`; `B`, `0`, `0`; the `md5sum` now differs from
+the first. After `reboot` (a new boot id): `devctl.slot=B`, `B`, `0`, `0`;
+no save before the countdown: not read (U-Boot's output is on the serial
+console only).
 
 ### 4.7 SWUpdate is not a service, and the only open port is SSH
 
@@ -2456,7 +2472,10 @@ in any order: port 22 (`0016`, SSH) on every address (it shows as
 stub, reachable from the board itself only; one or both lines may be
 missing). Any other line is a fault: copy the output.
 
-**Result:** ______________
+**Result:** PASS (2026-12-23, slot B, after 4.6; run by Claude Code over SSH
+from the PC): `disabled` twice, `inactive` twice; the listening sockets
+`/proc/net/tcp 3600007F:0035`, `/proc/net/tcp 3500007F:0035`,
+`/proc/net/tcp6 00000000000000000000000000000000:0016`, nothing else.
 
 ### 4.8 The new slot cannot be loaded: U-Boot returns at once
 
@@ -2961,8 +2980,8 @@ on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
 | 4.3 After the update: key, host key, name, Wi-Fi, `/etc` and `/root` marks kept | PASS on the board's side; the login not recorded |
 | 4.4 Update over SSH: back on A, confirmed; dropped session: which case | Part 1 PASS: back on A, confirmed; part 2: case 2, stopped before the switch (no `swupdate`, A/0/0, folder removed); where the session was cut not recorded |
 | 4.5 Second `devctl-update` before a reboot refused (status 2) | PASS: refused with status 2, environment B/1/0 unchanged; B confirmed after the reboot; run by Claude Code over SSH |
-| 4.6 Other key refused, slot A untouched; one byte changed refused, environment unchanged | |
-| 4.7 `swupdate` units disabled and inactive; only port 22 open (and 53 on loopback) | |
+| 4.6 Other key refused, slot A untouched; one byte changed refused, environment unchanged | PASS: both refused (status 1), B/0/0 kept, slot A untouched by the other key and changed by the one byte; slot B started after the reboot; U-Boot's output not read; run by Claude Code over SSH |
+| 4.7 `swupdate` units disabled and inactive; only port 22 open (and 53 on loopback) | PASS: disabled and inactive; listening on 22 (every address) and 53 (127.0.0.53, 127.0.0.54) only; run by Claude Code over SSH |
 | 4.8 Zeroed new slot: back to the old slot in the same start | |
 | 4.9 Broken init: three panicking starts, back to B on the fourth | |
 | 4.10 Power cut while slot A was written (checksum neither zeros nor the image): B starts, the next update works | |
