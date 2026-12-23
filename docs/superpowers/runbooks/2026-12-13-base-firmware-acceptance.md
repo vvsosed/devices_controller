@@ -9,9 +9,10 @@ Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
 2026-12-16; 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11
 and 3.12, and 4.1 to 4.3 on 2026-12-19; 4.14, before 4.4, and part 1 of 4.4
-on 2026-12-21; part 2 of 4.4 reported on 2026-12-23; 4.5 to 4.10 on
-2026-12-23, run by Claude Code over SSH from the PC (for 4.8 to 4.10 it also
-read the serial console; the power cut of 4.10 by the owner).
+on 2026-12-21; part 2 of 4.4 reported on 2026-12-23; 4.5 to 4.11 on
+2026-12-23, run by Claude Code over SSH from the PC (for 4.8 to 4.11 it also
+read the serial console; the power cut of 4.10 and the U-Boot prompts of 4.11
+by the owner).
 Their results below are taken from the console output of those runs.
 Nothing else in this runbook has been run on the board yet. "Must see" says
 what the design expects; "Result" is for what you actually saw.
@@ -31,7 +32,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4), 4.4 part 1; 2026-12-23: 4.4 part 2 (date reported), 4.5 to 4.10 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4), 4.4 part 1; 2026-12-23: 4.4 part 2 (date reported), 4.5 to 4.11 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged); image of `3ec1bbb` from 3.19 on; image of `912550a` from 4.14 on, installed by update (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1868,7 +1869,7 @@ and `0` tagged `kernel[`. Which lines the 84 are: ______________
 "Before you start" and 4.1 to 4.3 were done on 2026-12-19, with the build of
 `3ec1bbb`. On 2026-12-21 4.14 was run next, before 4.4, with the build of
 `912550a`, and the update files of "Before you start" were made again from
-that build (step 5); 4.4 to 4.10 followed. Nothing else after 4.3 has been
+that build (step 5); 4.4 to 4.11 followed. Nothing else after 4.3 has been
 run on the board yet.
 It checks the update path:
 `devctl-update` writes a signed update file into the slot that is not
@@ -2782,7 +2783,32 @@ prompt:
 **Must see.** No `bad CRC` warning in U-Boot's start-up lines, and
 `printenv` prints the same `bootcmd=...` line.
 
-**Result:** ______________
+**Result:** PASS (2026-12-23, build of `912550a`, from slot A; the U-Boot
+prompt by the owner, the Linux part run by Claude Code over SSH from the
+PC). At the prompt: `devctl_slot=A`, `upgrade_available=0`, **`bootcount=1`**,
+not the `0` above; the owner erased anyway. That is U-Boot's own count, not
+a fault: at every start `bootcount_inc()` (`include/bootcount.h`, called in
+`common/autoboot.c`) sets `bootcount` in RAM to the stored count plus one,
+and `bootcount_store()` (`drivers/bootcount/bootcount_env.c`) saves it only
+while `upgrade_available` is set; with no trial the stored count reads as 0,
+so the prompt shows `bootcount=1` (as in 2.4), and Linux had read `A`, `0`,
+`0` from the flash at the end of 4.10. `sf probe`
+`SF: Detected mx25l1606e with page size 256 Bytes, erase size 4 KiB, total 2 MiB`;
+`SF: 131072 bytes @ 0x180000 Erased: OK`; `boot` started Linux (the owner).
+Over SSH: `devctl.slot=A`; `fw_printenv` `Cannot read environment, using
+default`, `A`, `0`, `0`. `devctl-update`: `Verified OK`, SWUpdate's
+`[WARN ]` line `Cannot read environment, using default`,
+`Installed to slot B. Reboot to try it.`, `exit status 0`; then
+`fw_printenv` with no warning, `B`, `1`, `0`, and
+`bootcmd=if run devctl_find_disk; then setenv devctl_try_slot ${devctl_slot}; run devctl_try; run devctl_fallback; else true; fi`.
+After `reboot` (a new boot id; the serial console read by Claude Code from
+the PC's adapter, nothing sent): no `bad CRC` line, one save before the
+countdown, `devctl.slot=B`,
+`confirm-boot: slot B confirmed: upgrade_available=0, bootcount=0`, `B`,
+`0`, `0`. The next start, stopped at the prompt by the owner:
+`Loading Environment from SPIFlash... SF: Detected mx25l1606e ...` then
+`OK`, no `bad CRC` line; `printenv bootcmd` printed the same line; after
+`boot`, over SSH: `devctl.slot=B`, `B`, `0`, `0`.
 
 ### 4.12 Damaged data after an install: degraded on the new slot, then back
 
@@ -3032,7 +3058,7 @@ on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
 | 4.8 Zeroed new slot: back to the old slot in the same start | PASS: one start with a save, `Can't set block device`, a second save and Linux on B; B/0/0, nothing to confirm; run by Claude Code over SSH, serial console read from the PC |
 | 4.9 Broken init: three panicking starts, back to B on the fourth | PASS: three starts of A, each `GATE4: broken init, exiting` and a panic; the fourth `Bootlimit (3) exceeded`, back to B, B/0/0; run by Claude Code over SSH, serial console read from the PC |
 | 4.10 Power cut while slot A was written (checksum neither zeros nor the image): B starts, the next update works | PASS at the first attempt: checksum neither; no save, B started, B/0/0; the next update installed A, confirmed; cut by the owner, the rest by Claude Code over SSH with the serial console read from the PC |
-| 4.11 Erased environment: update works, `bootcmd` saved, no bad-CRC warning | |
+| 4.11 Erased environment: update works, `bootcmd` saved, no bad-CRC warning || PASS: update worked with the environment erased, `bootcmd` saved, no bad-CRC warning at the next two starts; `bootcount=1` at the prompt is U-Boot's count in RAM (the step's `0` is wrong); U-Boot by the owner, Linux by Claude Code over SSH |
 | 4.12 Damaged data: degraded trial not confirmed, the board restarts by itself, back to B on the fourth start (starts of A seen) | |
 | 4.13 Panic: restart after ~10 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart | |
 | 4.14 SWUpdate's own folder: no `check_tmpdir` warning, paths under `/run/devctl-update/tmp`, folder removed | PASS on what was recorded (`912550a`, run before 4.4): folder removed, confirmed on A and then on B; no warning and the paths under `/run/devctl-update/tmp` seen on 4.4's first update (same `devctl-update`); 4.14's own update output not recorded |
