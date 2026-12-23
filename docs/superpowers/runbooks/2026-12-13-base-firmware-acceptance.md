@@ -9,9 +9,9 @@ Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
 2026-12-16; 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11
 and 3.12, and 4.1 to 4.3 on 2026-12-19; 4.14, before 4.4, and part 1 of 4.4
-on 2026-12-21; part 2 of 4.4 reported on 2026-12-23; 4.5 to 4.9 on
-2026-12-23, run by Claude Code over SSH from the PC (for 4.8 and 4.9 it also
-read the serial console).
+on 2026-12-21; part 2 of 4.4 reported on 2026-12-23; 4.5 to 4.10 on
+2026-12-23, run by Claude Code over SSH from the PC (for 4.8 to 4.10 it also
+read the serial console; the power cut of 4.10 by the owner).
 Their results below are taken from the console output of those runs.
 Nothing else in this runbook has been run on the board yet. "Must see" says
 what the design expects; "Result" is for what you actually saw.
@@ -31,7 +31,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4), 4.4 part 1; 2026-12-23: 4.4 part 2 (date reported), 4.5 to 4.9 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4), 4.4 part 1; 2026-12-23: 4.4 part 2 (date reported), 4.5 to 4.10 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged); image of `3ec1bbb` from 3.19 on; image of `912550a` from 4.14 on, installed by update (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1868,7 +1868,7 @@ and `0` tagged `kernel[`. Which lines the 84 are: ______________
 "Before you start" and 4.1 to 4.3 were done on 2026-12-19, with the build of
 `3ec1bbb`. On 2026-12-21 4.14 was run next, before 4.4, with the build of
 `912550a`, and the update files of "Before you start" were made again from
-that build (step 5); 4.4 to 4.9 followed. Nothing else after 4.3 has been
+that build (step 5); 4.4 to 4.10 followed. Nothing else after 4.3 has been
 run on the board yet.
 It checks the update path:
 `devctl-update` writes a signed update file into the slot that is not
@@ -2617,7 +2617,8 @@ $ sha256sum build/gate4/devices-controller-image-orange-pi-zero-plus.squashfs
 
 **Must see.** `rest 0`. Write down:
 
-Blocks: ______________ Image sha256: ______________
+Blocks: 11304 (`rest 0`) Image sha256: (2026-12-23: not written here, because
+that build holds the owner's Wi-Fi credentials; called "the image's" below)
 
 On the serial console, ask the board which slot runs and where the other
 slot's partition is, then zero slot A over the image's length (put the
@@ -2639,7 +2640,8 @@ root, and no trial is set:
 `<blocks>+0 records in` and `<blocks>+0 records out` (nothing printed: a
 check failed, stop); then a checksum. Write it down:
 
-Zeros sha256: ______________
+Zeros sha256: `c107ab55de9aa9bb84edb98d444eaef428fb6622e13ab639014f400dfc6fa8b5`
+(2026-12-23; the same as `head -c 46301184 /dev/zero | sha256sum` on the PC)
 
 **Do.** Start the update, and cut the power **as soon as** the `[TRACE]`
 line with `Installing STREAM devices-controller-image-orange-pi-zero-plus.squashfs`
@@ -2700,8 +2702,23 @@ emptied):
 image). After the reboot slot A runs and is confirmed (`devctl.slot=A`,
 `slot A confirmed`).
 
-**Result:** ______________ (checksum after the cut: neither zeros nor image:
-yes / no; attempts: ______)
+**Result:** PASS (2026-12-23, build of `912550a`, from slot B; the cut made
+by the owner, everything else run by Claude Code over SSH from the PC, with
+the serial console read by Claude Code from the PC's adapter, nothing sent):
+`running B, other A`, a target ending in `1`, a root ending in `2`; `B`, `0`,
+`0`; `11304+0 records in`, `11304+0 records out`. The owner started
+`devctl-update /data/update.swu` in an SSH session and pulled the cables at
+the `Installing STREAM` line; `Installed to slot A` had not appeared (the
+owner). The next start (the capture stayed open through the cut, the first
+line `U-Boot SPL`): no save before the countdown, `devctl.slot=B` in
+`Kernel command line`. Logged in over SSH: `devctl.slot=B`, `B`, `0`, `0`,
+no `/run/devctl-update` and no `/run/devctl-update.lock`, slot A's checksum
+over the 11304 blocks neither the zeros' nor the image's. Then
+`devctl-update` `Verified OK`, `Installed to slot A. Reboot to try it.`,
+`exit status 0`, `A`, `1`, `0`, and the image's checksum. After `reboot` (a
+new boot id): a save before the countdown, `devctl.slot=A`,
+`confirm-boot: slot A confirmed: upgrade_available=0, bootcount=0`, `A`,
+`0`, `0` (checksum after the cut: neither zeros nor image: yes; attempts: 1)
 
 ### 4.11 An erased environment
 
@@ -3014,7 +3031,7 @@ on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
 | 4.7 `swupdate` units disabled and inactive; only port 22 open (and 53 on loopback) | PASS: disabled and inactive; listening on 22 (every address) and 53 (127.0.0.53, 127.0.0.54) only; run by Claude Code over SSH |
 | 4.8 Zeroed new slot: back to the old slot in the same start | PASS: one start with a save, `Can't set block device`, a second save and Linux on B; B/0/0, nothing to confirm; run by Claude Code over SSH, serial console read from the PC |
 | 4.9 Broken init: three panicking starts, back to B on the fourth | PASS: three starts of A, each `GATE4: broken init, exiting` and a panic; the fourth `Bootlimit (3) exceeded`, back to B, B/0/0; run by Claude Code over SSH, serial console read from the PC |
-| 4.10 Power cut while slot A was written (checksum neither zeros nor the image): B starts, the next update works | |
+| 4.10 Power cut while slot A was written (checksum neither zeros nor the image): B starts, the next update works | PASS at the first attempt: checksum neither; no save, B started, B/0/0; the next update installed A, confirmed; cut by the owner, the rest by Claude Code over SSH with the serial console read from the PC |
 | 4.11 Erased environment: update works, `bootcmd` saved, no bad-CRC warning | |
 | 4.12 Damaged data: degraded trial not confirmed, the board restarts by itself, back to B on the fourth start (starts of A seen) | |
 | 4.13 Panic: restart after ~10 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart | |
