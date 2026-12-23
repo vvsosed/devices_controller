@@ -9,10 +9,10 @@ Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
 2026-12-16; 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11
 and 3.12, and 4.1 to 4.3 on 2026-12-19; 4.14, before 4.4, and part 1 of 4.4
-on 2026-12-21; part 2 of 4.4 reported on 2026-12-23; 4.5 to 4.11 and
-4.13 (before 4.12) on 2026-12-23, run by Claude Code over SSH from the PC
-(for 4.8 to 4.13 it also read the serial console; the power cut of 4.10 and
-the U-Boot prompts of 4.11 by the owner).
+on 2026-12-21; part 2 of 4.4 reported on 2026-12-23; 4.5 to 4.11, 4.13
+and then 4.12 on 2026-12-23, run by Claude Code over SSH from the PC (for
+4.8 to 4.13 it also read the serial console, and typed 4.12's recovery on
+it; the power cut of 4.10 and the U-Boot prompts of 4.11 by the owner).
 Their results below are taken from the console output of those runs.
 Nothing else in this runbook has been run on the board yet. "Must see" says
 what the design expects; "Result" is for what you actually saw.
@@ -32,7 +32,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4), 4.4 part 1; 2026-12-23: 4.4 part 2 (date reported), 4.5 to 4.11, 4.13 (before 4.12) |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4), 4.4 part 1; 2026-12-23: 4.4 part 2 (date reported), 4.5 to 4.11, 4.13, 4.12 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged); image of `3ec1bbb` from 3.19 on; image of `912550a` from 4.14 on, installed by update (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1870,8 +1870,7 @@ and `0` tagged `kernel[`. Which lines the 84 are: ______________
 `3ec1bbb`. On 2026-12-21 4.14 was run next, before 4.4, with the build of
 `912550a`, and the update files of "Before you start" were made again from
 that build (step 5); 4.4 to 4.11 followed, then 4.13 before 4.12 (4.12
-ends the claim and SSH). Nothing else after 4.3 has been run on the board
-yet.
+ends the claim and SSH). Stage 4 has been run in full.
 It checks the update path:
 `devctl-update` writes a signed update file into the slot that is not
 running and sets the U-Boot environment so that the next start tries that
@@ -2919,7 +2918,35 @@ is unclaimed; claim it again as in 3.9 if you go on using it (the PC warns
 about the changed host key: `ssh-keygen -R devices-controller-<id>.local`).
 The update files on `/data` are gone with it.
 
-**Result:** ______________ (starts of slot A seen: ______)
+**Result:** PASS (2026-12-23, build of `912550a`, from slot B, after 4.13;
+run by Claude Code: the install and the damage over SSH from the PC, the
+serial console read by Claude Code from the PC's adapter with each line
+stamped with the PC's time, and the recovery typed by Claude Code on the
+serial console from the PC, one line at a time; nothing typed while U-Boot
+ran): `Installed to slot A. Reboot to try it.`, `exit status 0`, `A`, `1`,
+`0`; `running B`, `data` ending in `3`, `rootfs_a` in `1`, `rootfs_b` and
+the root in `2`; `dd` `4+0 records in`, `4+0 records out`; after
+`echo b > /proc/sysrq-trigger` `sysrq: Resetting` at 19:42:57.399. Starts of
+slot A at 19:42:58, 19:43:34 and 19:44:09, each with a save before the
+countdown, `devctl.slot=A`, `data-prepare: e2fsck -p ... exited with 8`,
+`EXT4-fs (sda3): VFS: Can't find ext4 filesystem`,
+`data-prepare: cannot mount ... on /data`,
+`DEVCTL: /data is not available - DEGRADED BOOT: nothing persists, SSH is off. Recover from this console.`
+(twice), then the `confirm-boot:` line above word for word with
+`bootcount=1`, `bootcount=2` and `bootcount=3`, and
+`reboot: Restarting system`. The fourth start at 19:44:44: a save,
+`Warning: Bootlimit (3) exceeded. Using altbootcmd.`, the countdown 2, 1, 0,
+a second save, `devctl.slot=B`, the same `DEVCTL:` line, the `login:`
+prompt at 19:45:15; no `confirm-boot:` line and no further restart in the
+7 minutes after it. In degraded mode the Wi-Fi driver printed about 35
+`RTW: ... nolinked power save ...` lines a minute on the console (quieted
+with `dmesg -n 1` before typing). The console login as `root` asked for no
+password; `devctl.slot=B`, `B`, `0`, `0`, `/data` not mounted. Recover:
+`running B, data` ending in `3`; `16+0 records in`, `16+0 records out`;
+after `reboot` no save before the countdown, `devctl.slot=B`,
+`data-prepare: /dev/sda3 is blank: creating the filesystem`,
+`EXT4-fs (sda3): mounted filesystem ... r/w`, no `DEVCTL:` line, the login
+prompt. The board is unclaimed from here (starts of slot A seen: 3)
 
 ### 4.13 Kernel panic and a stopped systemd restart the board
 
@@ -3084,6 +3111,6 @@ on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
 | 4.9 Broken init: three panicking starts, back to B on the fourth | PASS: three starts of A, each `GATE4: broken init, exiting` and a panic; the fourth `Bootlimit (3) exceeded`, back to B, B/0/0; run by Claude Code over SSH, serial console read from the PC |
 | 4.10 Power cut while slot A was written (checksum neither zeros nor the image): B starts, the next update works | PASS at the first attempt: checksum neither; no save, B started, B/0/0; the next update installed A, confirmed; cut by the owner, the rest by Claude Code over SSH with the serial console read from the PC |
 | 4.11 Erased environment: update works, `bootcmd` saved, no bad-CRC warning || PASS: update worked with the environment erased, `bootcmd` saved, no bad-CRC warning at the next two starts; `bootcount=1` at the prompt is U-Boot's count in RAM (the step's `0` is wrong); U-Boot by the owner, Linux by Claude Code over SSH |
-| 4.12 Damaged data: degraded trial not confirmed, the board restarts by itself, back to B on the fourth start (starts of A seen) | |
+| 4.12 Damaged data: degraded trial not confirmed, the board restarts by itself, back to B on the fourth start (starts of A seen) || PASS: three degraded starts of A restarted by `confirm-boot` (bootcount 1, 2, 3), back to B on the fourth with no restart after it; recovered with a new `data`; run after 4.13 by Claude Code over SSH and on the serial console from the PC |
 | 4.13 Panic: restart after ~10 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart || PASS on the restarts: panic restart after 11.2 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart after 16.7 s; not on the console: `sysrq: Trigger a crash` (cause not established) and systemd's `Freezing execution.`; run before 4.12 by Claude Code over SSH |
 | 4.14 SWUpdate's own folder: no `check_tmpdir` warning, paths under `/run/devctl-update/tmp`, folder removed | PASS on what was recorded (`912550a`, run before 4.4): folder removed, confirmed on A and then on B; no warning and the paths under `/run/devctl-update/tmp` seen on 4.4's first update (same `devctl-update`); 4.14's own update output not recorded |
