@@ -2740,7 +2740,12 @@ pressing Enter: anything else could erase U-Boot itself):
 ```
 
 **Must see.** `printenv` shows `devctl_slot=A`, `upgrade_available=0`,
-`bootcount=0` (if not, do not erase: `boot` and look back at 4.10).
+`bootcount=1` (if not, do not erase: `boot` and look back at 4.10). The `1`
+is U-Boot's own count, not a trial: at every start `bootcount_inc()`
+(`include/bootcount.h`) sets `bootcount` in RAM to the stored count plus
+one, and `bootcount_store()` (`drivers/bootcount/bootcount_env.c`) saves it
+only while `upgrade_available` is set; with no trial the stored count reads
+as 0, so the flash keeps `bootcount=0` and Linux reads `0`.
 `sf probe` names the flash (`SF: Detected ...`). `sf erase` ends with `OK`.
 `boot` uses the environment U-Boot already holds in RAM and starts slot A.
 Log in:
