@@ -3092,7 +3092,9 @@ there at the end.
 
 **Afterwards.** Remove the update files from `/data` (`rm /data/*.swu`) and,
 on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
-(2026-12-21: left for the end of stage 4, since 4.4 to 4.13 came after.)
+(2026-12-21: left for the end of stage 4, since 4.4 to 4.13 came after.
+2026-12-23: the files on `/data` went with the new `data` of 4.12;
+`build/gate4` is still on the PC.)
 
 ---
 
@@ -3110,7 +3112,7 @@ on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
 | 4.8 Zeroed new slot: back to the old slot in the same start | PASS: one start with a save, `Can't set block device`, a second save and Linux on B; B/0/0, nothing to confirm; run by Claude Code over SSH, serial console read from the PC |
 | 4.9 Broken init: three panicking starts, back to B on the fourth | PASS: three starts of A, each `GATE4: broken init, exiting` and a panic; the fourth `Bootlimit (3) exceeded`, back to B, B/0/0; run by Claude Code over SSH, serial console read from the PC |
 | 4.10 Power cut while slot A was written (checksum neither zeros nor the image): B starts, the next update works | PASS at the first attempt: checksum neither; no save, B started, B/0/0; the next update installed A, confirmed; cut by the owner, the rest by Claude Code over SSH with the serial console read from the PC |
-| 4.11 Erased environment: update works, `bootcmd` saved, no bad-CRC warning || PASS: update worked with the environment erased, `bootcmd` saved, no bad-CRC warning at the next two starts; `bootcount=1` at the prompt is U-Boot's count in RAM (the step's `0` is wrong); U-Boot by the owner, Linux by Claude Code over SSH |
-| 4.12 Damaged data: degraded trial not confirmed, the board restarts by itself, back to B on the fourth start (starts of A seen) || PASS: three degraded starts of A restarted by `confirm-boot` (bootcount 1, 2, 3), back to B on the fourth with no restart after it; recovered with a new `data`; run after 4.13 by Claude Code over SSH and on the serial console from the PC |
-| 4.13 Panic: restart after ~10 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart || PASS on the restarts: panic restart after 11.2 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart after 16.7 s; not on the console: `sysrq: Trigger a crash` (cause not established) and systemd's `Freezing execution.`; run before 4.12 by Claude Code over SSH |
+| 4.11 Erased environment: update works, `bootcmd` saved, no bad-CRC warning | PASS: update worked with the environment erased, `bootcmd` saved, no bad-CRC warning at the next two starts; `bootcount=1` at the prompt is U-Boot's count in RAM (the step's `0` is wrong); U-Boot by the owner, Linux by Claude Code over SSH |
+| 4.12 Damaged data: degraded trial not confirmed, the board restarts by itself, back to B on the fourth start (starts of A seen) | PASS: three degraded starts of A restarted by `confirm-boot` (bootcount 1, 2, 3), back to B on the fourth with no restart after it; recovered with a new `data`; run after 4.13 by Claude Code over SSH and on the serial console from the PC |
+| 4.13 Panic: restart after ~10 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart | PASS on the restarts: panic restart after 11.2 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart after 16.7 s; not on the console: `sysrq: Trigger a crash` (cause not established) and systemd's `Freezing execution.`; run before 4.12 by Claude Code over SSH |
 | 4.14 SWUpdate's own folder: no `check_tmpdir` warning, paths under `/run/devctl-update/tmp`, folder removed | PASS on what was recorded (`912550a`, run before 4.4): folder removed, confirmed on A and then on B; no warning and the paths under `/run/devctl-update/tmp` seen on 4.4's first update (same `devctl-update`); 4.14's own update output not recorded |
