@@ -9,10 +9,10 @@ Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
 2026-12-16; 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11
 and 3.12, and 4.1 to 4.3 on 2026-12-19; 4.14, before 4.4, and part 1 of 4.4
-on 2026-12-21; part 2 of 4.4 reported on 2026-12-23; 4.5 to 4.11 on
-2026-12-23, run by Claude Code over SSH from the PC (for 4.8 to 4.11 it also
-read the serial console; the power cut of 4.10 and the U-Boot prompts of 4.11
-by the owner).
+on 2026-12-21; part 2 of 4.4 reported on 2026-12-23; 4.5 to 4.11 and
+4.13 (before 4.12) on 2026-12-23, run by Claude Code over SSH from the PC
+(for 4.8 to 4.13 it also read the serial console; the power cut of 4.10 and
+the U-Boot prompts of 4.11 by the owner).
 Their results below are taken from the console output of those runs.
 Nothing else in this runbook has been run on the board yet. "Must see" says
 what the design expects; "Result" is for what you actually saw.
@@ -32,7 +32,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4), 4.4 part 1; 2026-12-23: 4.4 part 2 (date reported), 4.5 to 4.11 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4), 4.4 part 1; 2026-12-23: 4.4 part 2 (date reported), 4.5 to 4.11, 4.13 (before 4.12) |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged); image of `3ec1bbb` from 3.19 on; image of `912550a` from 4.14 on, installed by update (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1869,8 +1869,9 @@ and `0` tagged `kernel[`. Which lines the 84 are: ______________
 "Before you start" and 4.1 to 4.3 were done on 2026-12-19, with the build of
 `3ec1bbb`. On 2026-12-21 4.14 was run next, before 4.4, with the build of
 `912550a`, and the update files of "Before you start" were made again from
-that build (step 5); 4.4 to 4.11 followed. Nothing else after 4.3 has been
-run on the board yet.
+that build (step 5); 4.4 to 4.11 followed, then 4.13 before 4.12 (4.12
+ends the claim and SSH). Nothing else after 4.3 has been run on the board
+yet.
 It checks the update path:
 `devctl-update` writes a signed update file into the slot that is not
 running and sets the U-Boot environment so that the next start tries that
@@ -2960,8 +2961,27 @@ slot B. Nothing was run to confirm on this board that `kill -SEGV 1` freezes
 systemd; if nothing happens within one minute, note the last console lines,
 power-cycle, and report it.
 
-**Result:** panic: restart after ______ s; `kill -STOP 1`: ______;
-watchdog: restart after ______ s
+**Result:** (2026-12-23, build of `912550a`, slot B, run before 4.12; run by
+Claude Code over SSH from the PC, with the serial console read by Claude
+Code from the PC's adapter, each line stamped with the PC's time, nothing
+sent) panic: restart after 11.2 s (`Rebooting in 10 seconds..` at
+19:29:35.604, `U-Boot SPL` at 19:29:46.782); `Kernel panic - not syncing:
+sysrq triggered crash` and `Rebooting in 10 seconds..` seen, but **no**
+`sysrq: Trigger a crash` line on the console; the board started slot B
+(`B`, `0`, `0`). The same for a harmless `echo h > /proc/sysrq-trigger`
+afterwards: its header line `sysrq: HELP : ...` was in `dmesg` (`<6>`) and
+not on the console, while lines written to `/dev/kmsg` at levels 6, 4 and 3
+reached the console (`kernel.printk` `7 4 1 7`); the kernel's
+`__handle_sysrq()` prints the header under `printk_force_console_enter()`:
+why it does not reach the console here is not established. `kill -STOP 1`:
+PASS, `kill` exit status 0, PID 1 still `State: S (sleeping)`, after 60 s
+`systemctl is-system-running` `running`. watchdog: restart after 16.7 s
+(`kill -SEGV 1` at 19:34:10.798, `U-Boot SPL` at 19:34:27.516;
+`RuntimeWatchdogUSec=16s`); the only console line in between was
+`watchdog: watchdog0: watchdog did not stop!`: systemd's line ending in
+`Freezing execution.` was not on the console (systemd logs to the journal,
+which is in RAM and was lost with the restart); the board started slot B
+(`B`, `0`, `0`, `running`).
 
 ### 4.14 SWUpdate works in a folder of its own
 
@@ -3065,5 +3085,5 @@ on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
 | 4.10 Power cut while slot A was written (checksum neither zeros nor the image): B starts, the next update works | PASS at the first attempt: checksum neither; no save, B started, B/0/0; the next update installed A, confirmed; cut by the owner, the rest by Claude Code over SSH with the serial console read from the PC |
 | 4.11 Erased environment: update works, `bootcmd` saved, no bad-CRC warning || PASS: update worked with the environment erased, `bootcmd` saved, no bad-CRC warning at the next two starts; `bootcount=1` at the prompt is U-Boot's count in RAM (the step's `0` is wrong); U-Boot by the owner, Linux by Claude Code over SSH |
 | 4.12 Damaged data: degraded trial not confirmed, the board restarts by itself, back to B on the fourth start (starts of A seen) | |
-| 4.13 Panic: restart after ~10 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart | |
+| 4.13 Panic: restart after ~10 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart || PASS on the restarts: panic restart after 11.2 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart after 16.7 s; not on the console: `sysrq: Trigger a crash` (cause not established) and systemd's `Freezing execution.`; run before 4.12 by Claude Code over SSH |
 | 4.14 SWUpdate's own folder: no `check_tmpdir` warning, paths under `/run/devctl-update/tmp`, folder removed | PASS on what was recorded (`912550a`, run before 4.4): folder removed, confirmed on A and then on B; no warning and the paths under `/run/devctl-update/tmp` seen on 4.4's first update (same `devctl-update`); 4.14's own update output not recorded |
