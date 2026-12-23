@@ -2946,7 +2946,20 @@ password; `devctl.slot=B`, `B`, `0`, `0`, `/data` not mounted. Recover:
 after `reboot` no save before the countdown, `devctl.slot=B`,
 `data-prepare: /dev/sda3 is blank: creating the filesystem`,
 `EXT4-fs (sda3): mounted filesystem ... r/w`, no `DEVCTL:` line, the login
-prompt. The board is unclaimed from here (starts of slot A seen: 3)
+prompt. The board is unclaimed from here (starts of slot A seen: 3).
+Afterwards the board did not join Wi-Fi (`wpa_state=SCANNING`, no address
+on `wlan0`, so `devices-controller-<id>.local` did not resolve): the network
+named in the image's `wpa_supplicant-wlan0.conf`, from `wifi-credentials.env`,
+was in neither the board's scan nor the PC's; the network the board had
+joined since 3.x (2462 MHz, -52 dBm) is the one the owner's PC is on, not
+the one in the image, so the setting it had used must have been in `/etc`
+on the old `data`, gone with it. The owner set that network on the serial
+console with `wpa_cli`
+`set_network` and `save_config` (`update_config=1`; `/etc` is an overlay with
+its upper layer in `/data/overlay-etc/upper`): `wpa_state=COMPLETED`. The
+file `save_config` wrote was `-rw-r--r--`, not `600`: wpa_supplicant runs
+with `UMask=0022`, so the passphrase became readable by every user; set back
+with `chmod 600` over SSH. Then claimed again as in 3.9 (dropbear `-s` set).
 
 ### 4.13 Kernel panic and a stopped systemd restart the board
 
