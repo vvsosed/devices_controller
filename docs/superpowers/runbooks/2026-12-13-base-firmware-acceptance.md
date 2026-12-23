@@ -9,7 +9,7 @@ Stages 0 and 1 and steps 2.2 and 2.4 to 2.13 were run on the board on
 2026-12-14; 2.1, 2.12 (repeated), 2.14, 2.15, 3.1, 3.3 and 3.6 to 3.8 on
 2026-12-16; 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11
 and 3.12, and 4.1 to 4.3 on 2026-12-19; 4.14, before 4.4, and part 1 of 4.4
-on 2026-12-21.
+on 2026-12-21; part 2 of 4.4 reported on 2026-12-23.
 Their results below are taken from the console output of those runs.
 Nothing else in this runbook has been run on the board yet. "Must see" says
 what the design expects; "Result" is for what you actually saw.
@@ -29,7 +29,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4), 4.4 part 1 |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4), 4.4 part 1; 2026-12-23: 4.4 part 2 (date reported) |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged); image of `3ec1bbb` from 3.19 on; image of `912550a` from 4.14 on, installed by update (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1866,8 +1866,8 @@ and `0` tagged `kernel[`. Which lines the 84 are: ______________
 "Before you start" and 4.1 to 4.3 were done on 2026-12-19, with the build of
 `3ec1bbb`. On 2026-12-21 4.14 was run next, before 4.4, with the build of
 `912550a`, and the update files of "Before you start" were made again from
-that build (step 5); part 1 of 4.4 followed. Nothing else after 4.3 has been
-run on the board yet.
+that build (step 5); 4.4 followed. Nothing else after 4.3 has been run on
+the board yet.
 It checks the update path:
 `devctl-update` writes a signed update file into the slot that is not
 running and sets the U-Boot environment so that the next start tries that
@@ -2313,7 +2313,11 @@ SSH): SWUpdate's lines with `Verified OK` and `Installing STREAM`, no
 after the reboot `devctl.slot=A`,
 `confirm-boot: slot A confirmed: upgrade_available=0, bootcount=0`, and `A`,
 `0`, `0`. The line `ssh` printed at the reboot not recorded. part 2: case
-______________
+2, SWUpdate stopped before the switch (reported on 2026-12-23, build of
+`912550a`, from slot A): on the serial console `pidof exit status 1`,
+`devctl_slot=A`, `upgrade_available=0`, `bootcount=0`,
+`ls: /run/devctl-update: No such file or directory`. The SSH window's last
+lines not recorded, so where the session was cut is not recorded.
 
 ### 4.5 Two updates without a reboot: the second refuses
 
@@ -2945,7 +2949,7 @@ on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
 | 4.1 Three boots: `md5sum /dev/mtd0` identical | PASS |
 | 4.2 Install to B: `Installed to slot B`; trial `bootcount=1`; confirmed, `upgrade_available=0` | PASS; U-Boot's save lines not recorded; SWUpdate warns that `/tmp` is not private |
 | 4.3 After the update: key, host key, name, Wi-Fi, `/etc` and `/root` marks kept | PASS on the board's side; the login not recorded |
-| 4.4 Update over SSH: back on A, confirmed; dropped session: which case | Part 1 PASS: back on A, confirmed; part 2 not run yet |
+| 4.4 Update over SSH: back on A, confirmed; dropped session: which case | Part 1 PASS: back on A, confirmed; part 2: case 2, stopped before the switch (no `swupdate`, A/0/0, folder removed); where the session was cut not recorded |
 | 4.5 Second `devctl-update` before a reboot refused (status 2) | |
 | 4.6 Other key refused, slot A untouched; one byte changed refused, environment unchanged | |
 | 4.7 `swupdate` units disabled and inactive; only port 22 open (and 53 on loopback) | |
