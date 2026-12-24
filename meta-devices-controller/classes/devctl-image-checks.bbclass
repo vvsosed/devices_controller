@@ -55,6 +55,7 @@ devctl_image_checks() {
 	devctl_check_ssh_claim
 	devctl_check_root_overlay_mode
 	devctl_check_network
+	devctl_check_wpa_umask
 	devctl_check_networkd_storage
 	devctl_check_hostname
 	devctl_check_avahi
@@ -659,6 +660,91 @@ devctl_check_network() {
 		devctl_check_failed "wlan1 is named in $(echo $named): only wlan0 is configured and nothing may wait for wlan1"
 	else
 		bbplain "devctl-image-checks: files naming wlan1: none"
+	fi
+}
+
+# wpa_supplicant writes wpa_supplicant-wlan0.conf, which holds the Wi-Fi
+# passphrase, whenever the configuration is saved (wpa_cli save_config; the
+# file has update_config=1): as a new file, <file>.tmp, renamed over the old
+# one, with no mode of its own (wpa_config_write in
+# wpa_supplicant/config_file.c, 2.11: only Android sets one). The file gets
+# the mode the service's umask leaves: 0644 with systemd's default
+# UMask=0022, readable by every user (seen on the board after runbook 4.12).
+# So wpa_supplicant@wlan0.service must run with a UMask= that clears every
+# group and other bit (one ending in 77). Found as systemd finds it: the unit
+# file is the first of the instance's and then the template's name in
+# ${sysconfdir}/systemd/system and then ${systemd_system_unitdir}; then come
+# the drop-ins (*.conf) of <instance>.service.d, <template>.service.d and
+# service.d in both places, a name in ${sysconfdir}/systemd/system hiding the
+# same name further down (one that is no file, such as a link to /dev/null,
+# hides it and sets nothing), read in file-name order. The last UMask= of a
+# [Service] section counts; an empty one means the default again.
+devctl_check_wpa_umask() {
+	unit=wpa_supplicant@wlan0.service
+	value=""
+	where="systemd's default"
+	unitfile=""
+	for name in $unit wpa_supplicant@.service; do
+		for dir in ${sysconfdir}/systemd/system ${systemd_system_unitdir}; do
+			f=$(devctl_image_path $dir/$name)
+			if [ -z "$unitfile" ] && [ -f "$f" ]; then
+				unitfile=$dir/$name
+			fi
+		done
+	done
+	seen=/
+	list=""
+	for dir in ${sysconfdir}/systemd/system ${systemd_system_unitdir}; do
+		for sub in $unit.d wpa_supplicant@.service.d service.d; do
+			for conf in $(devctl_image_path $dir/$sub)/*.conf; do
+				if [ ! -e "$conf" ] && [ ! -L "$conf" ]; then
+					continue
+				fi
+				base=$(basename "$conf")
+				case $seen in
+				*/"$base"/*)
+					continue
+					;;
+				esac
+				seen="$seen$base/"
+				list="$list $base/$dir/$sub/$base"
+			done
+		done
+	done
+	files=""
+	for path in $unitfile $(for e in $list; do echo "$e"; done | LC_ALL=C sort -t/ -k1,1 | cut -d/ -f2-); do
+		f=$(devctl_image_path $path)
+		if [ ! -f "$f" ]; then
+			files="$files $path(no file)"
+			continue
+		fi
+		files="$files $path"
+		line=$(awk '
+			/^[[:space:]]*\[/ { section = $0; gsub(/[[:space:]]/, "", section); next }
+			section == "[Service]" && /^[[:space:]]*UMask[[:space:]]*=/ {
+				v = $0
+				sub(/^[^=]*=[[:space:]]*/, "", v)
+				sub(/[[:space:]]*$/, "", v)
+				last = "UMask=" v
+			}
+			END { if (last != "") print last }
+		' "$f")
+		if [ -n "$line" ]; then
+			value=$(expr "$line" : 'UMask=\(.*\)' || true)
+			if [ -n "$value" ]; then
+				where="set last in $path"
+			else
+				where="systemd's default, reset to it in $path"
+			fi
+		fi
+	done
+	bbplain "devctl-image-checks: $unit: unit file and drop-ins read:${files:- none}"
+	if [ -z "$value" ]; then
+		value=0022
+	fi
+	bbplain "devctl-image-checks: $unit: UMask=$value ($where)"
+	if ! expr "$value" : '[0-7]*77$' >/dev/null; then
+		devctl_check_failed "$unit runs with UMask=$value ($where), which leaves group or other bits: a configuration saved with wpa_cli save_config (wpa_supplicant-wlan0.conf, which holds the Wi-Fi passphrase) is written readable by other users; the service needs UMask=0077 (a drop-in for wpa_supplicant@.service)"
 	fi
 }
 

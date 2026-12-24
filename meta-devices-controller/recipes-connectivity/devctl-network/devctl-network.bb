@@ -1,6 +1,7 @@
 SUMMARY = "Devices Controller network configuration: systemd-networkd + wpa_supplicant"
 DESCRIPTION = "Ships the eth0 and wlan0 .network units, the wpa_supplicant@wlan0 \
-configuration, timesyncd NTP servers and a wait-online '--any --timeout' drop-in \
+configuration and a UMask=0077 drop-in for wpa_supplicant (a saved configuration \
+stays owner-only), timesyncd NTP servers and a wait-online '--any --timeout' drop-in \
 (so the clock syncs and boot does not stall), and enables networkd, resolved and \
 wpa_supplicant. Masks systemd-networkd-persistent-storage.service. Only wlan0 is configured; wlan1 (the driver's second interface) \
 is left alone. BusyBox stays the userland; iproute2 handles ip/route."
@@ -18,6 +19,7 @@ SRC_URI = " \
     file://devctl-resolv.conf \
     file://timesyncd-ntp.conf \
     file://wait-online-any.conf \
+    file://wpa-supplicant-umask.conf \
 "
 
 # systemd-networkd is a package of its own at this release (resolved and
@@ -57,6 +59,12 @@ do_install() {
     # do_install_wpa (postfunc) so the credentials never touch the shell task
     # script; just create the directory here.
     install -d ${D}${sysconfdir}/wpa_supplicant
+
+    # wpa_supplicant writes a saved configuration as a new file with no mode
+    # of its own: UMask=0077 keeps it owner-only (it holds the passphrase).
+    # The check is devctl_check_wpa_umask in classes/devctl-image-checks.bbclass.
+    install -d ${D}${systemd_system_unitdir}/wpa_supplicant@.service.d
+    install -m 0644 ${UNPACKDIR}/wpa-supplicant-umask.conf ${D}${systemd_system_unitdir}/wpa_supplicant@.service.d/10-devctl-umask.conf
 
     install -d ${D}${nonarch_libdir}/tmpfiles.d
     install -m 0644 ${UNPACKDIR}/devctl-resolv.conf ${D}${nonarch_libdir}/tmpfiles.d/devctl-resolv.conf
@@ -120,7 +128,7 @@ python do_install_wpa() {
 do_install[postfuncs] += "do_install_wpa"
 
 CONFFILES:${PN} += "${sysconfdir}/wpa_supplicant/wpa_supplicant-wlan0.conf"
-FILES:${PN} += "${sysconfdir}/systemd/network ${sysconfdir}/wpa_supplicant ${nonarch_libdir}/tmpfiles.d ${nonarch_libdir}/systemd/timesyncd.conf.d ${nonarch_libdir}/systemd/system/systemd-networkd-wait-online.service.d"
+FILES:${PN} += "${sysconfdir}/systemd/network ${sysconfdir}/wpa_supplicant ${nonarch_libdir}/tmpfiles.d ${nonarch_libdir}/systemd/timesyncd.conf.d ${nonarch_libdir}/systemd/system/systemd-networkd-wait-online.service.d ${systemd_system_unitdir}/wpa_supplicant@.service.d"
 
 # Enable the network stack. Done in pkg_postinst so it works offline at rootfs
 # time (systemd-systemctl-native handles --root, templated units and aliases).
