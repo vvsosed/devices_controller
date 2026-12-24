@@ -1840,7 +1840,17 @@ a small part):** PASS on the counts (2026-12-19, image of
 `grep`; the level is `2`; the boot's journal has 687 lines, 84 of them `RTW`,
 and `0` tagged `kernel[`. Which lines the 84 are: ______________
 
-**Result, image with level `0`:** ______________
+**Result, image with level `0`:** PASS (2026-12-24, image of `5a68abd`,
+installed into slot B by an update, confirmed at its first start; run by
+Claude Code over SSH and on the serial console from the PC). `ps` listed
+only the command's own shell and the `grep`; the level is `0`; the boot's
+journal has 581 lines, `0` of them `RTW`, and `0` tagged `kernel[`; `dmesg`
+has no `RTW` line. On the serial console no `RTW:` line from U-Boot to the
+`login:` prompt and in the two minutes after it, Wi-Fi joined
+(`wpa_state=COMPLETED`); the only line naming the driver is the kernel's
+`8189fs: loading out-of-tree module taints kernel.` The four `RTW:` lines
+in the capture came before `reboot: Restarting system`: the shutdown of the
+slot A image, at level `2`.
 
 ---
 
@@ -1866,7 +1876,7 @@ and `0` tagged `kernel[`. Which lines the 84 are: ______________
 | 3.16 (optional) Watchdog fires: restart after (seconds) | |
 | 3.17 Lost-key recovery: claims again with a new key | Old key refused, new key works, password refused; the serial console's output not recorded |
 | 3.18 Degraded boot: SSH refused, serial works, no failed unit | PASS; recovered by provisioning the SSD again |
-| 3.19 One log daemon; quiet Wi-Fi driver (level `0`) | Level `0`: not run yet. Before it, PASS against the level-`2` Must-see, image of `3ec1bbb`: 687 lines, 84 `RTW`, no second copies, level 2, neither daemon (`70b4523`: 2445, 1492, copies, level 4, both) |
+| 3.19 One log daemon; quiet Wi-Fi driver (level `0`) | PASS, image of `5a68abd`: level 0, 581 lines, 0 `RTW` (journal, `dmesg`, serial console), no second copies, neither daemon. Before it, PASS against the level-`2` Must-see, image of `3ec1bbb`: 687 lines, 84 `RTW`, no second copies, level 2, neither daemon (`70b4523`: 2445, 1492, copies, level 4, both) |
 
 ---
 
