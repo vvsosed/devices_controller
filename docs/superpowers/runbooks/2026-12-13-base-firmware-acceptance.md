@@ -2960,6 +2960,14 @@ its upper layer in `/data/overlay-etc/upper`): `wpa_state=COMPLETED`. The
 file `save_config` wrote was `-rw-r--r--`, not `600`: wpa_supplicant runs
 with `UMask=0022`, so the passphrase became readable by every user; set back
 with `chmod 600` over SSH. Then claimed again as in 3.9 (dropbear `-s` set).
+Fixed in the firmware afterwards: a drop-in sets `UMask=0077` for
+`wpa_supplicant@.service`, and the build checks it
+(`devctl_check_wpa_umask`). The owner installed an update with it into
+slot A: `devctl.slot=A`, `upgrade_available=0`, `bootcount=0`, `running`,
+no failed unit; `systemctl show -p UMask` and the running wpa_supplicant's
+`Umask:` both `0077`. Then, run by Claude Code over SSH,
+`wpa_cli -i wlan0 save_config` gave `OK` and wrote a new file (another
+inode), mode `600`, no `.tmp` left; `wpa_state=COMPLETED`.
 
 ### 4.13 Kernel panic and a stopped systemd restart the board
 
