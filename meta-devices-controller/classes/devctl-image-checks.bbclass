@@ -338,14 +338,24 @@ devctl_check_wifi_driver() {
 
 # The Wi-Fi driver prints at level 4 (information) unless told otherwise:
 # on the board that was 6 of every 10 lines of a boot's journal, and its lines
-# come out on the serial console while one works there (runbook 3.19). A
-# modprobe.d file, which kmod reads whoever loads the module, sets the
-# module's parameter rtw_drv_log_level to 2: errors only. The parameter can
-# be changed on a running board, in /sys/module/8189fs/parameters.
+# come out on the serial console while one works there (runbook 3.19). Its
+# levels (include/rtw_debug.h): 0 none, 1 always, 2 errors, 3 warnings,
+# 4 information, 5 debug; a level prints its own messages and those of every
+# level below it. So 2 is not errors only: it keeps level 1, RTW_PRINT, which
+# prints the connection (authentication, association, the EAPOL handshake,
+# the keys, the station table) and, while wlan0 has joined no network,
+# "nolinked power save" a few times a minute. The driver prints with printk
+# at the kernel's default level, 4, and the console shows every level below
+# 7, so all of it came out on the serial console. A modprobe.d file, which
+# kmod reads whoever loads the module, sets the module's parameter
+# rtw_drv_log_level to 0: the driver prints nothing, not even its errors. To
+# see its lines while working on Wi-Fi, write a level (4: information) to
+# /sys/module/8189fs/parameters/rtw_drv_log_level on the running board; it
+# holds until the next start.
 #
 # The check reads the modprobe.d files as kmod 34 does (libkmod/libkmod.c and
 # libkmod/libkmod-config.c) and fails unless the last rtw_drv_log_level that
-# kmod passes to 8189fs is 2:
+# kmod passes to 8189fs is 0:
 #   - kmod looks in /etc/modprobe.d, /run/modprobe.d,
 #     /usr/local/lib/modprobe.d, ${nonarch_base_libdir}/modprobe.d (its
 #     distconfdir) and /lib/modprobe.d, in that order, at the names that end
@@ -469,8 +479,8 @@ devctl_check_wifi_driver_log() {
 	value=${last%% *}
 	where=${last#* }
 	bbplain "devctl-image-checks: rtw_drv_log_level that kmod passes to 8189fs: '$value', set last in $where"
-	if [ "$value" != 2 ]; then
-		devctl_check_failed "kmod passes rtw_drv_log_level=$value to 8189fs, set last in $where: the Wi-Fi driver must log errors only (2)"
+	if [ "$value" != 0 ]; then
+		devctl_check_failed "kmod passes rtw_drv_log_level=$value to 8189fs, set last in $where: the Wi-Fi driver must print nothing (0); at 1 and above its connection messages come out on the serial console"
 	fi
 }
 

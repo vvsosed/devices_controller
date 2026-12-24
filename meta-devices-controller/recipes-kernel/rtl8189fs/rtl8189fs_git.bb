@@ -42,12 +42,17 @@ KERNEL_MODULE_AUTOLOAD += "8189fs"
 
 # The driver prints at level 4, information (CONFIG_RTW_LOG_LEVEL in its
 # Makefile): on the board, 6 of every 10 lines of a boot's journal, and on the
-# serial console too (runbook 3.19). Level 2 is errors only
-# (include/rtw_debug.h). kernel-module-split writes ${modprobedir}/8189fs.conf
-# into the package; kmod reads it whoever loads the module. The level of a
-# running board is in /sys/module/8189fs/parameters/rtw_drv_log_level.
+# serial console too (runbook 3.19). Level 0 prints nothing. Level 2 is not
+# errors only: every level keeps the levels below it, and level 1 (RTW_PRINT)
+# prints the whole connection, which came out on the serial console
+# (include/rtw_debug.h; details in devctl_check_wifi_driver_log,
+# classes/devctl-image-checks.bbclass). kernel-module-split writes
+# ${modprobedir}/8189fs.conf into the package; kmod reads it whoever loads the
+# module. The level of a running board is in
+# /sys/module/8189fs/parameters/rtw_drv_log_level; root can write another
+# there (4 for information) while working on Wi-Fi, until the next start.
 KERNEL_MODULE_PROBECONF += "8189fs"
-module_conf_8189fs = "options 8189fs rtw_drv_log_level=2"
+module_conf_8189fs = "options 8189fs rtw_drv_log_level=0"
 
 # The module's package, kernel-module-8189fs-<kernel version>, is named only
 # when it is packaged. Without this line BitBake gives the name

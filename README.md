@@ -50,10 +50,10 @@ hardware".
 - in the root file system: `/boot/fitImage` is a real file, not a link; the
   pre-init is the first program the kernel starts; `/data` exists as an empty
   mount point; the U-Boot environment tools have their flash layout and the
-  default environment; the Wi-Fi driver is built, set to load and set to log
-  errors only (the level kmod will pass to it, with modprobe.d read as kmod
-  reads it); journald is the only log daemon; Dropbear is configured as an
-  unclaimed device; the SquashFS is gzip-compressed;
+  default environment; the Wi-Fi driver is built, set to load and set to print
+  nothing, level 0 (the level kmod will pass to it, with modprobe.d read as
+  kmod reads it); journald is the only log daemon; Dropbear is configured as
+  an unclaimed device; the SquashFS is gzip-compressed;
 - the Wi-Fi credentials file (see below) is validated, and the placeholder
   network an image without it carries is turned off;
 - the update file is signed.
@@ -405,6 +405,11 @@ refusals, the power cut and an erased environment, have not been run yet.
   after a panic.
 - Development keys and an empty root password until the device is claimed. The
   signing key is generated on the build machine (`make keys`).
+- The Wi-Fi driver prints nothing, not even its errors: every level that keeps
+  its errors also prints the whole connection, which came out on the serial
+  console. While looking for a Wi-Fi fault, as root:
+  `echo 4 > /sys/module/8189fs/parameters/rtw_drv_log_level`, then `dmesg`;
+  the level holds until the next start.
 - `/etc` changes live in one overlay on `/data`, shared by both slots. A file
   changed on the device shadows the same file of a newer image.
 - SWUpdate does not ask the disk to flush its cache before it switches the

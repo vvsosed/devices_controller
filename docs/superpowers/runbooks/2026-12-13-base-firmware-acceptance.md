@@ -1327,8 +1327,8 @@ If `find` lists a file under a `wifi@` node, `hexdump -C <file>` shows its
 bytes (the board's `od` does not take `-An -tx1`): when they are the address
 shown, the device tree gave it. The driver takes the device tree's address
 only when the chip's own is not valid, and prints `assign random MAC` when it
-has neither. Copy the outputs. In an image whose driver logs errors only
-(3.19), `dmesg` shows of these lines only the driver's errors; the `hexdump`
+has neither. Copy the outputs. In an image whose driver prints nothing
+(level 0, 3.19), `dmesg` shows none of the driver's lines; the `hexdump`
 comparison is what counts.
 
 **Must see.** The same address after every reboot (four readings, all
@@ -1801,7 +1801,8 @@ name again.
 ### 3.19 One log daemon, and a quiet Wi-Fi driver
 
 This step needs an image built at or after the commit
-`fix: one log daemon, and the Wi-Fi driver logs errors only`. It changes
+`fix: one log daemon, and the Wi-Fi driver logs errors only`; the level `0`
+comes with the commit `rtl8189fs: the Wi-Fi driver prints nothing`. It changes
 nothing on the board and can be run whenever the board is up: before 3.18,
 after its recovery, or in stage 4 on a slot that an update wrote.
 
@@ -1816,13 +1817,15 @@ after its recovery, or in stage 4 on a slot that an update wrote.
 ```
 
 **Must see.** `ps` lists only the `grep` itself: neither `klogd` nor
-`syslogd` runs, and journald is the only log daemon. The level is `2`
-(errors). The last count is `0`: a line tagged `kernel[<number>]` is a second
-copy of a kernel line, made by `klogd`. The driver's lines (`RTW`) are a
-small part of the journal: what it always prints when it starts, and its
-errors, such as `ERROR invalid phy efuse and read from file fail`. To read
-everything the driver can say while looking for a Wi-Fi fault, raise the
-level until the next restart:
+`syslogd` runs, and journald is the only log daemon. The level is `0`: the
+driver prints nothing, so the `RTW` count is `0` too, and no `RTW:` line
+comes out on the serial console. (An image between the two commits has `2`,
+which is not errors only: every level keeps the levels below it, and level
+1 prints the whole connection, from `start auth` to the keys, on the serial
+console too.) The last count is `0`: a line tagged `kernel[<number>]` is a
+second copy of a kernel line, made by `klogd`. To read everything the driver
+can say while looking for a Wi-Fi fault, raise the level until the next
+restart:
 `# echo 4 > /sys/module/8189fs/parameters/rtw_drv_log_level`.
 
 **Result, image of `70b4523`, which does not have the change** (2026-12-19):
@@ -1831,10 +1834,13 @@ lines, 1492 of them `RTW`; kernel lines are there a second time as
 `kernel[<number>]`. After `echo 2` into the parameter by hand the driver
 logged nothing in two minutes (4 lines in the two minutes before).
 
-**Result, image with the change:** PASS on the counts (2026-12-19, image of
+**Result, image with the change, against the Must-see of then (level `2`, `RTW`
+a small part):** PASS on the counts (2026-12-19, image of
 `3ec1bbb` provisioned on the SSD, its first boot). `ps` listed only the
 `grep`; the level is `2`; the boot's journal has 687 lines, 84 of them `RTW`,
 and `0` tagged `kernel[`. Which lines the 84 are: ______________
+
+**Result, image with level `0`:** ______________
 
 ---
 
@@ -1860,7 +1866,7 @@ and `0` tagged `kernel[`. Which lines the 84 are: ______________
 | 3.16 (optional) Watchdog fires: restart after (seconds) | |
 | 3.17 Lost-key recovery: claims again with a new key | Old key refused, new key works, password refused; the serial console's output not recorded |
 | 3.18 Degraded boot: SSH refused, serial works, no failed unit | PASS; recovered by provisioning the SSD again |
-| 3.19 One log daemon; Wi-Fi driver logs errors only | PASS on the counts, image of `3ec1bbb`: 687 lines, 84 `RTW`, no second copies, level 2, neither daemon (`70b4523`: 2445, 1492, copies, level 4, both) |
+| 3.19 One log daemon; quiet Wi-Fi driver (level `0`) | Level `0`: not run yet. Before it, PASS against the level-`2` Must-see, image of `3ec1bbb`: 687 lines, 84 `RTW`, no second copies, level 2, neither daemon (`70b4523`: 2445, 1492, copies, level 4, both) |
 
 ---
 
