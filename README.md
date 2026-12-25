@@ -53,7 +53,11 @@ hardware".
   default environment; the Wi-Fi driver is built, set to load and set to print
   nothing, level 0 (the level kmod will pass to it, with modprobe.d read as
   kmod reads it); journald is the only log daemon; Dropbear is configured as
-  an unclaimed device; the SquashFS is gzip-compressed;
+  an unclaimed device; the SquashFS is gzip-compressed; tmux, curl, rsync and
+  nano are installed, nano is the editor of login shells and BusyBox has no
+  vi, tmux has a UTF-8 locale, the terminal database has the serial console's,
+  a PC terminal's and tmux's entries, a login shell on a terminal the database
+  lacks gets `xterm-256color`, and curl has its CA bundle;
 - the Wi-Fi credentials file (see below) is validated, and the placeholder
   network an image without it carries is turned off;
 - the update file is signed.
@@ -339,6 +343,27 @@ degraded boot (3.18) are PASS. The device was claimed (3.9), but the claim's
 own output, the confirming line included, was not recorded, nor were the
 logins of 3.11 and 3.12. Lost-key recovery (3.17): the old key is refused, the
 new one works. Ethernet (3.2, 3.5) has not been run.
+
+### Tools on the board
+
+Besides BusyBox's commands the image has `tmux` (a session that outlives a
+dropped SSH connection: `tmux new -s work`, leave it with `Ctrl-b d`, come
+back with `tmux attach -t work`), `nano`, the only editor (BusyBox is built
+without `vi`; `EDITOR` and `VISUAL` name `nano` in login shells), `curl` and
+`rsync`. nano and tmux need the terminal's entry in the terminal database.
+The image has the common ones: `vt220` (the serial console's), `xterm-256color`
+and `screen` (inside tmux). On a terminal whose own name it lacks, such as
+kitty's `xterm-kitty` or Ghostty's `xterm-ghostty`, a login shell gets
+`TERM=xterm-256color`, which those terminals emulate. Copying files to the
+board with rsync over SSH, from the PC:
+
+```sh
+rsync -av -e "ssh -i devctl-<id>-id_ed25519" <files> root@devices-controller-<id>.local:/data/
+```
+
+The root file system is read-only and there is no package manager: a tool
+comes with the image, and another one needs a new image and an update. On
+the board: runbook 3.20.
 
 ## Updating, and how rollback works
 

@@ -64,6 +64,7 @@ devctl_image_checks() {
 	devctl_check_watchdog
 	devctl_check_update
 	devctl_check_update_command
+	devctl_check_admin_tools
 	devctl_check_no_private_key
 	if [ "$devctl_failures" -gt 0 ]; then
 		bbfatal "devctl-image-checks: $devctl_failures problem(s) in the root file system, listed above"
@@ -831,6 +832,139 @@ devctl_check_tool() {
 	else
 		bbplain "devctl-image-checks: program $1: not found"
 		devctl_check_failed "program $1 is not in the image"
+	fi
+}
+
+# The administration tools (recipes-core/images/devices-controller-image.bb):
+# tmux, curl, rsync and nano are installed, and BusyBox is built without vi
+# (recipes-core/busybox), so nano is the editor. No vi in the command
+# directories, and none in BusyBox's lists of the links it makes
+# (${sysconfdir}/busybox.links.*, written from its configuration): a vi
+# applet left in the binary but not linked would still run as "busybox vi".
+# nano and tmux find the terminal they draw on in the terminal database
+# (ncurses, ${sysconfdir}/terminfo and ${datadir}/terminfo, by the name's
+# first letter): it has the entries of the terminals that reach the board,
+# vt220 (the serial console: systemd 259 gives a serial getty the name the
+# terminal reports only when ${datadir}/terminfo has that entry, and vt220
+# otherwise), xterm-256color (SSH from a PC's terminal) and screen (what tmux
+# sets inside it: its configure script tries better names by running a
+# program, which a cross build cannot, and keeps screen). A terminal whose
+# own name the database lacks (kitty's xterm-kitty) gets xterm-256color in a
+# login shell (${sysconfdir}/profile.d/devctl-term.sh, run here as a login
+# shell runs it, against the image's database); BusyBox's vi, which needed
+# no database, is not there to fall back on. curl checks HTTPS servers
+# against the CA bundle it was built to read, made when the image is built.
+# tmux does not start without a UTF-8 locale (tmux.c, 3.6a: it tries
+# en_US.UTF-8, then C.UTF-8, then the one the environment names, and stops
+# with "need UTF-8 locale"): one of the two is in the image. The image
+# build packs the image's locales into ${libdir}/locale/locale-archive,
+# which holds their names (as localedef writes them: en_US.utf8).
+# The editor: /etc/profile (base-files) reads the files of
+# ${sysconfdir}/profile.d in name order and then sets EDITOR=vi if EDITOR
+# is still empty; tmux takes VISUAL, then EDITOR, as its editor and uses
+# vi's keys when the name holds "vi". The last assignment of each in those
+# files is nano.
+devctl_check_admin_tools() {
+	for tool in tmux curl rsync nano; do
+		devctl_check_tool $tool
+	done
+	vi=""
+	for dir in ${bindir} ${sbindir}; do
+		p=$(devctl_image_path_nofollow $dir/vi)
+		if [ -e "$p" ] || [ -L "$p" ]; then
+			vi="$vi $dir/vi"
+		fi
+	done
+	for list in $(devctl_image_path ${sysconfdir})/busybox.links.*; do
+		if [ -f "$list" ]; then
+			if grep -q '/vi$' "$list"; then
+				vi="$vi ${sysconfdir}/$(basename "$list")"
+			fi
+		fi
+	done
+	if [ -n "$vi" ]; then
+		bbplain "devctl-image-checks: vi:$vi"
+		devctl_check_failed "vi is in the image ($(echo $vi)): BusyBox must be built without it, and nano is the editor"
+	else
+		bbplain "devctl-image-checks: vi: none (no program, not in BusyBox's link lists)"
+	fi
+	for term in vt220 xterm-256color screen; do
+		letter=$(expr "$term" : '\(.\)')
+		entry=""
+		for dir in ${sysconfdir}/terminfo ${datadir}/terminfo; do
+			p=$(devctl_image_path $dir/$letter/$term)
+			if [ -z "$entry" ] && [ -f "$p" ] && [ -s "$p" ]; then
+				entry=$dir/$letter/$term
+			fi
+		done
+		if [ -n "$entry" ]; then
+			bbplain "devctl-image-checks: terminfo $term: $entry"
+		else
+			bbplain "devctl-image-checks: terminfo $term: missing"
+			devctl_check_failed "the terminal database has no entry $term: nano and tmux do not start on that terminal"
+		fi
+	done
+	locale=""
+	archive=$(devctl_image_path ${libdir}/locale/locale-archive)
+	for name in en_US.utf8 en_US.UTF-8 C.utf8 C.UTF-8; do
+		if [ -z "$locale" ] && [ -f "$archive" ] && grep -a -q -F "$name" "$archive"; then
+			locale="$name in ${libdir}/locale/locale-archive"
+		fi
+		if [ -z "$locale" ] && [ -d "$(devctl_image_path ${libdir}/locale/$name)" ]; then
+			locale="${libdir}/locale/$name"
+		fi
+	done
+	if [ -n "$locale" ]; then
+		bbplain "devctl-image-checks: UTF-8 locale for tmux: $locale"
+	else
+		bbplain "devctl-image-checks: UTF-8 locale for tmux: none (no en_US.UTF-8, no C.UTF-8)"
+		devctl_check_failed "the image has neither en_US.UTF-8 nor C.UTF-8: tmux stops at start with \"need UTF-8 locale\""
+	fi
+	for var in EDITOR VISUAL; do
+		value=""
+		where=""
+		for conf in $(devctl_image_path ${sysconfdir}/profile.d)/*.sh; do
+			if [ -f "$conf" ]; then
+				line=$(grep -E "^[[:space:]]*(export[[:space:]]+)?$var=" "$conf" | tail -n 1 || true)
+				if [ -n "$line" ]; then
+					value=$(printf '%s\n' "${line#*=}" | sed "s/^[\"']//; s/[\"'][[:space:]]*\$//; s/[[:space:]]*\$//")
+					where=${sysconfdir}/profile.d/$(basename "$conf")
+				fi
+			fi
+		done
+		if [ -n "$where" ]; then
+			bbplain "devctl-image-checks: $var=$value, set last in $where"
+		else
+			bbplain "devctl-image-checks: $var: not set in ${sysconfdir}/profile.d"
+		fi
+		if [ "$value" != nano ]; then
+			devctl_check_failed "${sysconfdir}/profile.d does not set $var=nano: a login shell gets EDITOR=vi from /etc/profile, and the image has no vi"
+		fi
+	done
+	term_script=${sysconfdir}/profile.d/devctl-term.sh
+	p=$(devctl_image_path $term_script)
+	if [ -f "$p" ]; then
+		dirs="$(devctl_image_path ${sysconfdir}/terminfo) $(devctl_image_path ${datadir}/terminfo)"
+		for pair in devctl-no-such-terminal:xterm-256color vt220:vt220 xterm-256color:xterm-256color; do
+			given=${pair%%:*}
+			want=${pair#*:}
+			got=$(env -i PATH="$PATH" HOME=/nonexistent DEVCTL_TERMINFO_DIRS="$dirs" TERM="$given" sh -c '. "$1"; printf "%s" "$TERM"' sh "$p" 2>&1 || true)
+			bbplain "devctl-image-checks: login shell with TERM=$given: TERM=$got"
+			if [ "$got" != "$want" ]; then
+				devctl_check_failed "a login shell with TERM=$given gets TERM=$got, not $want ($term_script)"
+			fi
+		done
+	else
+		bbplain "devctl-image-checks: $term_script: missing"
+		devctl_check_failed "$term_script is missing: on a terminal whose name the terminal database lacks (kitty's xterm-kitty), nano and tmux do not start"
+	fi
+	bundle=${sysconfdir}/ssl/certs/ca-certificates.crt
+	p=$(devctl_image_path $bundle)
+	if [ -f "$p" ] && [ -s "$p" ]; then
+		bbplain "devctl-image-checks: $bundle: $(grep -c 'BEGIN CERTIFICATE' "$p") certificates"
+	else
+		bbplain "devctl-image-checks: $bundle: missing or empty"
+		devctl_check_failed "$bundle is missing or empty: curl cannot check an HTTPS server"
 	fi
 }
 

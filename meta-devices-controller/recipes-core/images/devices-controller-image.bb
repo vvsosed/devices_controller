@@ -8,7 +8,12 @@ inherit core-image devctl-image-checks
 # Development posture (spec 3): an empty root password, accepted on the
 # console, and over SSH until the board is claimed (devctl-ssh-bootstrap).
 IMAGE_FEATURES += "read-only-rootfs allow-empty-password allow-root-login empty-root-password"
-IMAGE_LINGUAS = ""
+# One locale, en_US.UTF-8 (package locale-base-en-us): tmux does not start
+# without a UTF-8 one (devctl_check_admin_tools). glibc-locale still builds
+# every locale: limiting GLIBC_GENERATE_LOCALES to this one fails the QA of
+# the ptest packages of bash, gawk, glib-2.0 and python3, which depend on
+# other locales.
+IMAGE_LINGUAS = "en-us"
 
 IMAGE_INSTALL = "packagegroup-core-boot busybox os-release"
 
@@ -51,6 +56,13 @@ IMAGE_INSTALL += "devctl-network devctl-mdns zram wpa-supplicant iw"
 # (recipes-support/devctl-update; the update file is
 # recipes-core/images/devices-controller-update.bb).
 IMAGE_INSTALL += "devctl-update"
+
+# Administration tools (recipes-core/devctl-admin-tools): tmux (sessions that
+# outlive a dropped SSH link), curl, rsync (over SSH it runs "rsync --server"
+# on the board) and nano, the editor of login shells: BusyBox is built
+# without vi (recipes-core/busybox). Checked by devctl_check_admin_tools in
+# classes/devctl-image-checks.bbclass.
+IMAGE_INSTALL += "devctl-admin-tools"
 
 # xmllint validates the Avahi service files, openssl reads SWUpdate's public
 # key (devctl_check_avahi, devctl_check_update in

@@ -1852,6 +1852,52 @@ has no `RTW` line. On the serial console no `RTW:` line from U-Boot to the
 in the capture came before `reboot: Restarting system`: the shutdown of the
 slot A image, at level `2`.
 
+### 3.20 Administration tools: tmux, nano, curl, rsync; no vi
+
+This step needs an image built at or after the commit
+`devctl: tmux, curl, rsync and nano; BusyBox without vi`. It changes nothing
+on the board but two files in `/tmp`, which is in RAM.
+
+**Commands.** Over SSH, in the login shell:
+
+```
+# echo "$EDITOR $VISUAL"
+# tmux -V; nano --version | head -n 1
+# curl --version | head -n 1; rsync --version | head -n 1
+# command -v vi || echo "no vi"; busybox vi
+# curl -sS -o /dev/null -w '%{http_code}\n' https://example.com
+# tmux new-session -d -s check -x 80 -y 24 'nano /tmp/tmux-check'; sleep 1
+# tmux capture-pane -p -t check | head -n 1
+# tmux show-options -s editor; tmux show-options -g -w mode-keys
+# tmux kill-session -t check
+# TERM=xterm-kitty sh -l -c 'echo "$TERM"'; TERM=vt220 sh -l -c 'echo "$TERM"'
+```
+
+From the PC, in the repository:
+
+```
+$ rsync -av -e "ssh -i devctl-<id>-id_ed25519" README.md root@devices-controller-<id>.local:/tmp/
+```
+
+On the serial console: `# echo "$TERM"`, then `# nano /tmp/nano-check`, type
+a line, `Ctrl-O`, `Enter`, `Ctrl-X`, then `# cat /tmp/nano-check`.
+
+**Must see.** `nano nano`. A version line from each of the four programs
+(without a UTF-8 locale tmux stops with `need UTF-8 locale` instead). `no vi`,
+and `busybox vi` answers `vi: applet not found`. `200` from curl: HTTPS works
+with the CA bundle. The line `capture-pane` shows is nano's title bar
+(`GNU nano`): nano draws inside tmux, where the terminal is `screen`.
+`editor nano` and `mode-keys emacs`: tmux took nano from `VISUAL`, not vi.
+`xterm-256color`, then `vt220`: a login shell on a terminal whose name the
+terminal database lacks (kitty's `xterm-kitty`) gets `xterm-256color`, and one
+the database has keeps its name. rsync lists `README.md` and ends with
+`sent ... bytes`. On the serial console `vt220` (systemd's name for a serial
+terminal when `/usr/share/terminfo` lacks the one the terminal reports; the
+image has no `/usr/share/terminfo`), and nano draws its screen and the file
+holds the line typed.
+
+**Result:** ______________
+
 ---
 
 ## Gate 3 summary
@@ -1877,6 +1923,7 @@ slot A image, at level `2`.
 | 3.17 Lost-key recovery: claims again with a new key | Old key refused, new key works, password refused; the serial console's output not recorded |
 | 3.18 Degraded boot: SSH refused, serial works, no failed unit | PASS; recovered by provisioning the SSD again |
 | 3.19 One log daemon; quiet Wi-Fi driver (level `0`) | PASS, image of `5a68abd`: level 0, 581 lines, 0 `RTW` (journal, `dmesg`, serial console), no second copies, neither daemon. Before it, PASS against the level-`2` Must-see, image of `3ec1bbb`: 687 lines, 84 `RTW`, no second copies, level 2, neither daemon (`70b4523`: 2445, 1492, copies, level 4, both) |
+| 3.20 Administration tools: tmux, nano, curl, rsync; no vi | |
 
 ---
 
