@@ -432,9 +432,10 @@ module before it touches the board**:
 | SCL | pin 5, and a 4.7 kΩ resistor from pin 5 to pin 1 (3.3 V) |
 | SQ, DS, BAT | not connected |
 
-SQ and DS carry 5 V on the module: they must never touch the header. Connect
-and disconnect the module only with the power off. Measure the module alone
-first: runbook step 5.1 comes before SDA and SCL are connected.
+SQ and DS carry 5 V on the module: they must never touch the header, and 5 V
+(pins 2 and 4) is right beside pins 1 and 3. Solder, connect and disconnect
+only with the power off, and do it by runbook steps 5.1 and 5.2: they find
+pin 1, and check the header and the module each alone before the two meet.
 
 One line per boot says what the module did:
 
@@ -444,7 +445,7 @@ journalctl -b -u devctl-clock-check
 
 | The line says | Meaning |
 |---|---|
-| `the clock module set the system time: <date>` | all is well; `<date>` is UTC |
+| `the clock module set the system time: <date>` | the kernel took the time from the module; `<date>` is UTC. The line cannot tell whether the module's clock stood still for a while (see "Known limits") |
 | `no clock module found` | nothing answers at the module's address: the module, a wire or its power |
 | `has lost its time` | the clock had stopped: the cell is empty or was removed, or the module was never set. NTP sets it; if it comes back after a power-off, change the cell |
 | `gives <date>, before this firmware existed` | the same, with the clock running from its reset date |
@@ -504,5 +505,10 @@ module has been verified on hardware yet: that is runbook stage 5.
   20 ppm crystal (a calculation, not a measurement), more when the temperature
   varies. If the module fails, the H5's own clock is not used in its place,
   even after a restart without a power cut.
+- A clock module whose cell is nearly empty can give a time that is behind,
+  and the boot log then still says that the module set the time: the DS1307
+  marks a clock that was reset, not one that stood still and went on. With a
+  network NTP corrects it; without one, compare the date after a long
+  power-off, and change the cell when it is behind.
 - Everything about the board's behaviour rests on the runbook, which has been
   run only in part (see "Build status").

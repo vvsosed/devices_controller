@@ -75,8 +75,11 @@ Changes to the module, before it is connected to anything:
 - Fit a **new CR2032** if the module was ever powered with the present one in
   it.
 
-R4 and R6 stay. They divide the cell's voltage to about 2.2 V at the clock
-chip, above its minimum of 2.0 V.
+R4 and R6 stay. They divide the cell's voltage at the clock chip, whose minimum
+is 2.0 V. *(Corrected 2026-12-25, after the review: 2.24 V from a 3.0 V cell is
+the figure without load. With the chip's own current, 0.3 µA typical and 0.5 µA
+at most, it is 2.12 to 2.05 V: little margin, and under the minimum once the
+cell is below about 2.8 to 2.9 V. Runbook 5.2 measures it.)*
 
 | Module (P1) | Board, 26-pin header |
 |---|---|
@@ -126,6 +129,11 @@ restart without a power cut, the H5's own clock may still have the right time,
 and the kernel no longer uses it, because the module has its place. This is
 accepted: it matters only with a broken module and no network at the same time.
 
+One case stays without a word in the log *(added after the review)*. The DS1307
+marks only a clock that was reset. If a nearly empty cell lets it stand still
+and it goes on later, the date is behind but plausible, and the boot message
+cannot tell. The README says so.
+
 ### 5.5 The EEPROM, left out for now
 
 The module's AT24C32 holds 4 KB. Powered from 5 V it needs 3.5 V for a logic 1
@@ -141,7 +149,8 @@ On the build host: `make test`, the assertions, a full build.
 On the board, as a new stage 5 of the acceptance runbook, results filled in by
 the owner:
 
-1. The module alone, cell out, 5 V on VCC: no 5 V on SDA or SCL, and no voltage
+1. The header alone: no shorts between neighbouring pins, and no 5 V on pins 3
+   and 5. The module alone, cell out, 5 V on VCC: no 5 V on SDA or SCL, and no voltage
    at the cell holder. On the header, 3.3 V on pin 1 and 5 V on pin 4. **Only
    then is the module connected to the board, with the power off.**
 2. After the update: `rtc0` is the module, and the boot log has the check's
