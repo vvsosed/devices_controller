@@ -72,14 +72,22 @@ Changes to the module, before it is connected to anything:
 - **Remove R5** (marked `201`, next to D1). This stops the charging.
 - **Remove R2 and R3** (both marked `332`, at the bottom edge, below U3 and
   U2). These are the pull-ups to 5 V. R1 and R8 are marked `332` too and stay.
+- **Bridge R6** (marked `514`, left of D1). R4 (marked `155`) stays. **(Owner,
+  2026-12-25, after the review; the approved design had left both.)**
 - Fit a **new CR2032** if the module was ever powered with the present one in
-  it.
+  it. Never a rechargeable LIR2032: it gives up to 4.2 V.
 
-R4 and R6 stay. They divide the cell's voltage at the clock chip, whose minimum
-is 2.0 V. *(Corrected 2026-12-25, after the review: 2.24 V from a 3.0 V cell is
-the figure without load. With the chip's own current, 0.3 µA typical and 0.5 µA
-at most, it is 2.12 to 2.05 V: little margin, and under the minimum once the
-cell is below about 2.8 to 2.9 V. Runbook 5.2 measures it.)*
+Why R6: the clock chip needs 2.0 to 3.5 V from the cell. R6 (510 kΩ) and R4
+(1.5 MΩ) divide a 3.0 V cell to 2.24 V without load, and to 2.12 to 2.05 V with
+the chip's own current (0.3 µA typical, 0.5 µA at most). That is under the
+minimum once the cell is below about 2.8 to 2.9 V. With R6 bridged the chip
+gets the cell's full voltage. R4 then takes about 2 µA from the cell all the
+time: by calculation a 220 mAh cell lasts about 10 years. R4 stays because it
+holds the chip's battery pin at 0 V when no cell is fitted.
+
+The chip stops answering when its supply falls under 1.25 times the cell's
+voltage (1.284 at most): 4.2 V with a 3.3 V cell. The supply must be 4.5 V or
+more in any case; runbook 5.1 measures it.
 
 | Module (P1) | Board, 26-pin header |
 |---|---|
@@ -150,9 +158,10 @@ On the board, as a new stage 5 of the acceptance runbook, results filled in by
 the owner:
 
 1. The header alone: no shorts between neighbouring pins, and no 5 V on pins 3
-   and 5. The module alone, cell out, 5 V on VCC: no 5 V on SDA or SCL, and no voltage
-   at the cell holder. On the header, 3.3 V on pin 1 and 5 V on pin 4. **Only
-   then is the module connected to the board, with the power off.**
+   and 5; 3.3 V on pin 1 and 5 V on pin 4. The module alone, cell out: R6 is
+   bridged; with 5 V on VCC there is no 5 V on SDA or SCL, and no voltage at
+   the cell holder. **Only then is the module connected to the board, with the
+   power off.**
 2. After the update: `rtc0` is the module, and the boot log has the check's
    line. The first start may say "lost its time"; the clock has never been set.
 3. With a network, after NTP and at least 11 minutes: the module has the right

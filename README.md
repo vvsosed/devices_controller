@@ -420,9 +420,13 @@ module before it touches the board**:
 
 - remove **R5** (marked `201`, next to D1): it charges the cell, and a CR2032
   must not be charged. Fit a new CR2032 if the module was ever powered with
-  the present one in it;
+  the present one in it, and never a rechargeable LIR2032: its voltage is too
+  high for the clock chip;
 - remove **R2 and R3** (both marked `332`, at the bottom edge): they pull SDA
-  and SCL up to 5 V. R1 and R8 are marked `332` too and stay.
+  and SCL up to 5 V. R1 and R8 are marked `332` too and stay;
+- bridge **R6** (marked `514`, left of D1 when `Tiny RTC` is at the top): with
+  R4 it lowers the cell's voltage at the clock chip almost to the chip's
+  minimum. R4 (marked `155`, right below R6) stays.
 
 | Module | Board, 26-pin header |
 |---|---|

@@ -3244,13 +3244,23 @@ every start:
 
 **Do, the module, with nothing connected.** Take the cell out. Remove R5
 (marked `201`, next to D1), and R2 and R3 (both marked `332`, at the bottom
-edge). R1 and R8 are marked `332` too and stay. Then measure the resistance
-between SDA and VCC, and between SCL and VCC, on the module. If the module was
-ever powered with its present CR2032 in it, that cell has been charged: do not
-use it again, take a new CR2032 for 5.2.
+edge). R1 and R8 are marked `332` too and stay. Bridge R6 (marked `514`, left
+of D1 when `Tiny RTC` is at the top): join its two ends with solder, or take it
+off and join its two pads with a short wire. R4 (marked `155`, right below R6)
+stays.
 
-**Must see.** Both: 100 kΩ or more, or no reading. (About 3.3 kΩ: R2 or R3 is
-still there. About 0: a solder bridge.)
+Then measure the resistance on the module: SDA to VCC, SCL to VCC, BAT to the
+`+` contact of the cell holder, and BAT to GND.
+
+**Must see.** SDA and SCL to VCC: 100 kΩ or more, or no reading. (About 3.3 kΩ:
+R2 or R3 is still there. About 0: a solder bridge.) BAT to `+`: about 0. (About
+510 kΩ: R6 is not bridged.) BAT to GND: 100 kΩ or more. (About 0: a solder
+bridge, which would short the cell.)
+
+**The cell for 5.2.** A CR2032, never a rechargeable LIR2032: that gives up to
+4.2 V, and the clock chip takes 3.5 V at most from a cell. If the module was
+ever powered with its present CR2032 in it, that cell has been charged: do not
+use it again, take a new CR2032.
 
 **Do, find pin 1 of the 26-pin header.** Board off, USB power unplugged. Use
 the meter's continuity test; GND is the GND pin of the 3-pin UART header. The
@@ -3269,8 +3279,9 @@ the pins or wires for 1, 3, 4, 5 and 6, and leave their other ends free.
 and measure against GND, one pin at a time: a probe that slips across two pins
 makes the short this step is there to find. Switch the board off.
 
-**Must see.** Pin 1: about 3.3 V. Pin 4: about 5 V. Pins 3 and 5: not above
-3.3 V. **If one of them is wrong, stop here.**
+**Must see.** Pin 1: about 3.3 V. Pin 4: about 5 V, and not below 4.5 V (the
+clock chip's minimum). Pins 3 and 5: not above 3.3 V. **If one of them is
+wrong, stop here.**
 
 **Do, the module with 5 V.** Board off. Connect only two wires: module VCC to
 pin 4 of the header, module GND to pin 6. The cell stays out; SDA and SCL stay
@@ -3282,9 +3293,9 @@ there.) Cell holder: no voltage. **If one of them is wrong, stop here: do not
 connect SDA or SCL, and do not fit the cell.**
 
 **Result:** ______________
-(SDA to VCC: ______ SCL to VCC: ______; header: no shorts: ______, pin 1:
-______ V, pin 4: ______ V, pin 3: ______ V, pin 5: ______ V; module SDA:
-______ V, SCL: ______ V, cell holder: ______ V)
+(SDA to VCC: ______ SCL to VCC: ______ BAT to `+`: ______ BAT to GND: ______;
+header: no shorts: ______, pin 1: ______ V, pin 4: ______ V, pin 3: ______ V,
+pin 5: ______ V; module SDA: ______ V, SCL: ______ V, cell holder: ______ V)
 
 ### 5.2 The first start with the module
 
@@ -3303,11 +3314,10 @@ Then fit the cell and measure, with the board still off.
 
 **Must see.** No continuity between 1 and 2, 3 and 4, 5 and 6, 1 and 3, 3 and
 5, or 4 and 6. Continuity from header pin 3 to the module's SDA and from pin 5
-to its SCL, not to DS or SQ. Between the module's BAT and GND: 2.0 V or more,
-the clock chip's minimum; a normal meter (10 MΩ) shows about 4 % too little
-here. Below that the chip can lose the time while the power is off: try a new
-cell, and if that does not help, stop here and take the reading back to the
-builder.
+to its SCL, not to DS or SQ. Between the module's BAT and GND: 2.8 to 3.5 V,
+the cell's own voltage. (About 2.2 V: R6 is not bridged, go back to 5.1. Any
+other value below 2.8 V: the cell is nearly empty, fit a new one. Above 3.5 V:
+not a CR2032, take it out.)
 
 Switch the board on and measure pins 3 and 5 against GND at once.
 
@@ -3417,8 +3427,8 @@ right time again.
 
 | Step | Result |
 |---|---|
-| 5.1 Header alone: no shorts, pin 1 3.3 V, pin 4 5 V, pins 3 and 5 not above 3.3 V; module alone: no 5 V on SDA or SCL, no voltage at the cell holder | |
-| 5.2 BAT 2.0 V or more; pins 3 and 5 about 3.3 V; first start: the module is `rtc0`, one line in the report, no failed unit, the update confirmed | |
+| 5.1 R6 bridged; header alone: no shorts, pin 1 3.3 V, pin 4 5 V, pins 3 and 5 not above 3.3 V; module alone: no 5 V on SDA or SCL, no voltage at the cell holder | |
+| 5.2 BAT 2.8 to 3.5 V; pins 3 and 5 about 3.3 V; first start: the module is `rtc0`, one line in the report, no failed unit, the update confirmed | |
 | 5.3 NTP sets the module | |
 | 5.4 The right time without a network; the report says the module set it | |
 | 5.5 Drift (seconds per day) | |
