@@ -55,6 +55,7 @@ devctl_image_checks() {
 	devctl_check_ssh_claim
 	devctl_check_root_overlay_mode
 	devctl_check_network
+	devctl_check_clock
 	devctl_check_wpa_umask
 	devctl_check_networkd_storage
 	devctl_check_hostname
@@ -672,6 +673,35 @@ devctl_check_network() {
 	else
 		bbplain "devctl-image-checks: files naming wlan1: none"
 	fi
+}
+
+# The clock module: the kernel sets the time from it (asserted in the kernel
+# recipe); clock-check says in the boot log whether it did. The unit runs
+# before systemd-timesyncd, so that the line shows what the module held at
+# startup, not the time NTP wrote into it.
+devctl_check_clock() {
+	p=$(devctl_image_path ${libexecdir}/devctl/clock-check)
+	if [ -f "$p" ] && [ -x "$p" ]; then
+		bbplain "devctl-image-checks: ${libexecdir}/devctl/clock-check: executable file"
+	else
+		bbplain "devctl-image-checks: ${libexecdir}/devctl/clock-check: missing or not executable"
+		devctl_check_failed "${libexecdir}/devctl/clock-check is missing or not executable"
+	fi
+	unit=$(devctl_image_path ${systemd_system_unitdir}/devctl-clock-check.service)
+	if [ -f "$unit" ]; then
+		for line in "ExecStart=${libexecdir}/devctl/clock-check" "Type=oneshot" "Before=systemd-timesyncd.service"; do
+			if grep -qx "$line" "$unit"; then
+				bbplain "devctl-image-checks: devctl-clock-check.service: $line"
+			else
+				bbplain "devctl-image-checks: devctl-clock-check.service: no line $line"
+				devctl_check_failed "devctl-clock-check.service has no line $line"
+			fi
+		done
+	fi
+	devctl_check_enabled devctl-clock-check.service
+	for tool in cat date; do
+		devctl_check_tool $tool
+	done
 }
 
 # wpa_supplicant writes wpa_supplicant-wlan0.conf, which holds the Wi-Fi

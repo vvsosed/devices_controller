@@ -51,6 +51,11 @@ IMAGE_INSTALL += "dropbear devctl-ssh-bootstrap"
 # The watchdog needs no package: systemd-conf carries its setting.
 IMAGE_INSTALL += "devctl-network devctl-mdns zram wpa-supplicant iw"
 
+# Clock: the kernel sets the system time from the battery-backed module (its
+# driver and device tree are in recipes-kernel/linux); this package says in the
+# boot log whether it did (recipes-support/devctl-clock).
+IMAGE_INSTALL += "devctl-clock"
+
 # Updates (spec 8.3): SWUpdate as a program, with the public key it checks an
 # update file's signature with and the board's hardware revision
 # (recipes-support/devctl-update; the update file is

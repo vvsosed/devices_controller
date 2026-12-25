@@ -1,0 +1,68 @@
+#!/bin/sh
+# clock-check: writes one line into the boot log that says whether the
+# battery-backed clock module (TinyRTC, a DS1307 on I2C0) gave the board its
+# time. Run once per boot by devctl-clock-check.service.
+#
+# The kernel sets the system time from rtc0 by itself, before the first service
+# starts. This script changes nothing. It is here because the kernel logs
+# nothing when the module does not answer: without this line a broken wire
+# would look like a normal boot until the dates are wrong.
+#
+# It always exits 0: the board also works without the module, so a missing
+# clock is a warning, never a failed unit.
+#
+# <6> and <4> at the start of a line are its priority in the journal
+# (information, warning); systemd removes them.
+#
+# DEVCTL_RTC is for the host tests.
+set -eu
+
+RTC=${DEVCTL_RTC:-/sys/class/rtc/rtc0}
+
+# 2026-12-25 00:00 UTC, before the first image with this script was built: an
+# earlier date cannot be right. A DS1307 that has lost its time starts at
+# 2000-01-01. The limit is a fixed number because the image does not know when
+# it was built: its files carry the same date in every build, for
+# reproducibility.
+OLDEST=1798156800
+
+UNKNOWN="the time is not known until NTP answers"
+LOST="has lost its time (cell empty or removed, or never set)"
+
+info() { echo "<6>clock-check: $1"; }
+warning() { echo "<4>clock-check: $1"; }
+
+# rtc0 is the module's number (device tree, alias rtc0). Without the module
+# there is no rtc0; the H5's own clock, which has no battery, is rtc1.
+name=$(cat "$RTC/name" 2>/dev/null) || name=
+case "$name" in
+"rtc-ds1307 "*) ;;
+*)
+	warning "no clock module found: $UNKNOWN"
+	exit 0
+	;;
+esac
+
+# The kernel refuses the read when the chip says that its clock had stopped.
+since=$(cat "$RTC/since_epoch" 2>/dev/null) || since=
+case "$since" in
+"" | *[!0-9]*)
+	warning "the clock module $LOST: $UNKNOWN"
+	exit 0
+	;;
+esac
+
+# What the module holds now, seconds after the kernel read it.
+date=$(date -u -d "@$since" +%Y-%m-%dT%H:%M:%SZ)
+if [ "$since" -lt "$OLDEST" ]; then
+	warning "the clock module gives $date, before this firmware existed: it $LOST; $UNKNOWN"
+	exit 0
+fi
+
+# hctosys is 1 only when the kernel set the system time from this clock.
+hctosys=$(cat "$RTC/hctosys" 2>/dev/null) || hctosys=
+if [ "$hctosys" != 1 ]; then
+	warning "the clock module gives $date, but the kernel did not set the system time from it: $UNKNOWN"
+	exit 0
+fi
+info "the clock module set the system time: $date"

@@ -1,0 +1,19 @@
+# Says in the boot log whether the clock module gave the board its time (see
+# clock-check). It runs before systemd-timesyncd: once NTP has answered, the
+# kernel writes the right time into the module, and the reading no longer shows
+# what the module held at startup. DefaultDependencies=no keeps it out of the
+# way of early boot, as timesyncd itself starts before sysinit.target; it needs
+# only /sys. Nothing waits for its result, and it succeeds without the module.
+[Unit]
+Description=Report whether the clock module set the system time
+DefaultDependencies=no
+Before=systemd-timesyncd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=30
+ExecStart=/usr/libexec/devctl/clock-check
+
+[Install]
+WantedBy=multi-user.target
