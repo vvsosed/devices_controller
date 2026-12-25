@@ -1,6 +1,6 @@
 # Battery-backed clock (TinyRTC) — design
 
-Date: 2026-12-25. Status: draft, waiting for the owner's approval.
+Date: 2026-12-25. Status: approved by the owner, 2026-12-25.
 Size: a small change to the base firmware
 (`2026-12-13-base-firmware-design.md`).
 
@@ -25,9 +25,9 @@ Reading and saving sensor values is a later project.
 3. The boot log says in one line whether the module set the time, and if not,
    why: no module, or a module that has lost its time.
 
-**Non-goals:** sensors and their storage; the module's EEPROM, its `SQ` output
-and its temperature-sensor footprint; alarms and wake-up; correcting the
-crystal's drift in software.
+**Non-goals:** sensors and their storage; the module's EEPROM **(owner: left out
+for now, see 5.5)**; its `SQ` output and its temperature-sensor footprint;
+alarms and wake-up; correcting the crystal's drift in software.
 
 **Anti-goals:** a wrong time used without a word in the log; 5 V on a pin of the
 H5; charging current into a CR2032; a board that does not start, or an update
@@ -125,6 +125,14 @@ The board starts, and NTP sets the time as today. One thing gets worse: after a
 restart without a power cut, the H5's own clock may still have the right time,
 and the kernel no longer uses it, because the module has its place. This is
 accepted: it matters only with a broken module and no network at the same time.
+
+### 5.5 The EEPROM, left out for now
+
+The module's AT24C32 holds 4 KB. Powered from 5 V it needs 3.5 V for a logic 1
+(0.7 x VCC, datasheet), and this bus runs at 3.3 V: it may work, but outside its
+limits. Using it later takes an I2C level shifter between the board and the
+module (R2 and R3 are then needed on the module's side), the `at24` driver and
+an `atmel,24c32` node at 0x50. Sensor values belong on `/data`, not here.
 
 ## 6. Verification
 
