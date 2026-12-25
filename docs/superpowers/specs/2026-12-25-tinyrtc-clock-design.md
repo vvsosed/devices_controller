@@ -160,5 +160,6 @@ the owner:
 
 The exact wording of the log lines, how the script learns the image's date, the
 order of the unit among the boot units, and which tool the runbook uses to read
-the module. The README and the comment in `timesyncd-ntp.conf`, which say that
-the board has no battery-backed clock, are updated with the change.
+the module. The change also adds the module to the README and corrects the
+places that say the board has no battery-backed clock: the comment in
+`timesyncd-ntp.conf` and runbook steps 2.9 and 3.6.
