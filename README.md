@@ -36,9 +36,9 @@ hardware".
 - shell tests for the slot helper (`devctl-slot`), the data-partition
   preparation (including the blank-versus-damaged decision), the pre-init, the
   SSH claim, the hostname script, the update command (`devctl-update`), the
-  boot confirmation, and the U-Boot environment scripts (run under POSIX sh on
-  a model of U-Boot, which is not U-Boot: a pass does not prove the board
-  behaves the same);
+  boot confirmation, the clock module's report (`clock-check`), and the U-Boot
+  environment scripts (run under POSIX sh on a model of U-Boot, which is not
+  U-Boot: a pass does not prove the board behaves the same);
 - Python unit tests for the Wi-Fi credential parser;
 - a layer lint (among other things: nothing under the signing-key directory is
   tracked by git).
@@ -47,6 +47,9 @@ hardware".
 
 - U-Boot fits in 1.5 MiB; the U-Boot and kernel configuration symbols the
   design needs are present;
+- in the kernel's device tree: the USB ports on the header, the SPI flash, the
+  Wi-Fi controller and the clock module's bus are on, and the clock module is
+  `rtc0`, the clock the kernel sets the time from;
 - in the root file system: `/boot/fitImage` is a real file, not a link; the
   pre-init is the first program the kernel starts; `/data` exists as an empty
   mount point; the U-Boot environment tools have their flash layout and the
@@ -57,21 +60,22 @@ hardware".
   nano are installed, nano is the editor of login shells and BusyBox has no
   vi, tmux has a UTF-8 locale, the terminal database has the serial console's,
   a PC terminal's and tmux's entries, a login shell on a terminal the database
-  lacks gets `xterm-256color`, and curl has its CA bundle;
+  lacks gets `xterm-256color`, and curl has its CA bundle; the clock module's
+  report is installed and enabled;
 - the Wi-Fi credentials file (see below) is validated, and the placeholder
   network an image without it carries is turned off;
 - the update file is signed.
 
 **Verified on the board: what the runbook records.** A successful build
-proves nothing about the board. The owner runs the runbook (stages 0 to 4,
-four gates); its results header and its gate summaries say what was run on
+proves nothing about the board. The owner runs the runbook (stages 0 to 5,
+five gates); its results header and its gate summaries say what was run on
 the board and what was seen. As of 2026-12-19: gate 1 is passed (stages 0
 and 1). The runbook has entries for every step of stage 2 but 2.3
 (provisioning over the network), for every step of stage 3 but 3.2 and 3.5
 (Ethernet) and the optional 3.16, and for 4.1 to 4.3; some of them say what
-was not recorded. Gates 2, 3 and 4 are not passed yet. A step without a
-result there is not verified, and a claim about the board in any other
-document needs a runbook result.
+was not recorded. Gates 2, 3 and 4 are not passed yet. Stage 5 (the clock
+module) has not been run. A step without a result there is not verified, and
+a claim about the board in any other document needs a runbook result.
 
 ## Prerequisites
 
@@ -401,6 +405,61 @@ and confirmation) are PASS, and 4.3 (the claim, the name, Wi-Fi and `/etc`
 kept) is PASS on the board's side. 4.4 to 4.14, among them rollback, the
 refusals, the power cut and an erased environment, have not been run yet.
 
+## Clock module (TinyRTC)
+
+The board's own clock has no battery. A TinyRTC module (DS1307 clock chip with
+a CR2032 cell) on the 26-pin header keeps the time while the power is off, so
+that the board has the right time without a network. The kernel sets the system
+time from the module at startup, before any service runs; with a network, NTP
+corrects the system time and the kernel writes it back to the module about
+every 11 minutes. Design:
+`docs/superpowers/specs/2026-12-25-tinyrtc-clock-design.md`.
+
+The module works at 5 V and the H5's pins allow 3.6 V at most, so **change the
+module before it touches the board**:
+
+- remove **R5** (marked `201`, next to D1): it charges the cell, and a CR2032
+  must not be charged. Fit a new CR2032 if the module was ever powered with
+  the present one in it;
+- remove **R2 and R3** (both marked `332`, at the bottom edge): they pull SDA
+  and SCL up to 5 V. R1 and R8 are marked `332` too and stay.
+
+| Module | Board, 26-pin header |
+|---|---|
+| VCC | pin 4 (5 V) |
+| GND | pin 6 (GND) |
+| SDA | pin 3, and a 4.7 kΩ resistor from pin 3 to pin 1 (3.3 V) |
+| SCL | pin 5, and a 4.7 kΩ resistor from pin 5 to pin 1 (3.3 V) |
+| SQ, DS, BAT | not connected |
+
+SQ and DS carry 5 V on the module: they must never touch the header. Connect
+and disconnect the module only with the power off. Measure the module alone
+first: runbook step 5.1 comes before SDA and SCL are connected.
+
+One line per boot says what the module did:
+
+```
+journalctl -b -u devctl-clock-check
+```
+
+| The line says | Meaning |
+|---|---|
+| `the clock module set the system time: <date>` | all is well; `<date>` is UTC |
+| `no clock module found` | nothing answers at the module's address: the module, a wire or its power |
+| `has lost its time` | the clock had stopped: the cell is empty or was removed, or the module was never set. NTP sets it; if it comes back after a power-off, change the cell |
+| `gives <date>, before this firmware existed` | the same, with the clock running from its reset date |
+| `but the kernel did not set the system time from it` | the module has a good date, but reading it at startup failed: look at the wires, and at `dmesg` |
+
+Every line but the first is a warning. The board also runs without the module:
+nothing fails, and the time is right once NTP has answered. An update is
+confirmed with or without it.
+
+The module's EEPROM is not used: at 5 V it needs a higher signal level than
+the board's 3.3 V.
+
+The build checks the driver, the device tree and the report. Nothing about the
+module has been verified on hardware yet: that is runbook stage 5.
+
 ## Recovery
 
 - **Degraded boot.** If `/data` cannot be mounted (after an automatic `e2fsck -p`
@@ -441,5 +500,9 @@ refusals, the power cut and an erased environment, have not been run yet.
   slot. A power cut right after an install can leave a damaged new slot, which
   U-Boot's roll-back covers (runbook 4.10 checks the power cut during the
   write).
+- With no network the clock module drifts: about 50 s a month with a typical
+  20 ppm crystal (a calculation, not a measurement), more when the temperature
+  varies. If the module fails, the H5's own clock is not used in its place,
+  even after a restart without a power cut.
 - Everything about the board's behaviour rests on the runbook, which has been
   run only in part (see "Build status").

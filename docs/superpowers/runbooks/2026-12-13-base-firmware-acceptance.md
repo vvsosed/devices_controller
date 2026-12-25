@@ -27,6 +27,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 | 2 | U-Boot provisions the SSD (part 1) and the board boots from it (part 2) | 2 |
 | 3 | Ethernet, Wi-Fi, SSH claim, the `.local` name, zram, the watchdog | 3 |
 | 4 | Updates: install into the other slot, trial and confirmation, refusals, rollback, power loss | 4 |
+| 5 | The clock module: safe to connect, sets the time without a network, is corrected by NTP, may be missing | 5 |
 
 **Results header** (filled in by the owner; the steps below have the details)
 
@@ -40,7 +41,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 | Update file sha256 (stage 4) | |
 | Transfer time over the serial line (2.2), speed used | about 16 minutes at 500000 (the sender's figure: 47470 bytes/s); no stopwatch time recorded |
 | Speed shown by TFTP (2.3) | |
-| Gates passed (1, 2, 3, 4) | 1 |
+| Gates passed (1, 2, 3, 4, 5) | 1 |
 
 ---
 
@@ -843,8 +844,8 @@ the same boot `systemctl --failed` said `0 loaded units listed.` (see 2.7).
 **Must see.** `touch: /x: Read-only file system` (the root filesystem is
 read-only). The three `date > ...` commands print nothing, and `cat` prints
 three dates and times (they may differ by a second; the board has no
-battery-backed clock, so the date itself may be wrong). Write them down:
-2.10 looks for them.
+battery-backed clock (before stage 5), so the date itself may be wrong).
+Write them down: 2.10 looks for them.
 
 **Result:** PASS (2026-12-14). The three files were written: read back after
 the reboot of 2.10, each holds `Fri Mar 13 15:41:30 UTC 2026`. `touch /x`,
@@ -1369,8 +1370,9 @@ names `$eth` again.
 
 ### 3.6 The clock is synchronised
 
-**Command** (the board has no battery-backed clock; it learns the time over
-the network, which can take a minute after the network is up):
+**Command** (the board has no battery-backed clock (before stage 5); it
+learns the time over the network, which can take a minute after the network
+is up):
 
 ```
 # timedatectl
@@ -3213,3 +3215,175 @@ on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
 | 4.12 Damaged data: degraded trial not confirmed, the board restarts by itself, back to B on the fourth start (starts of A seen) | PASS: three degraded starts of A restarted by `confirm-boot` (bootcount 1, 2, 3), back to B on the fourth with no restart after it; recovered with a new `data`; run after 4.13 by Claude Code over SSH and on the serial console from the PC |
 | 4.13 Panic: restart after ~10 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart | PASS on the restarts: panic restart after 11.2 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart after 16.7 s; not on the console: `sysrq: Trigger a crash` (cause not established) and systemd's `Freezing execution.`; run before 4.12 by Claude Code over SSH |
 | 4.14 SWUpdate's own folder: no `check_tmpdir` warning, paths under `/run/devctl-update/tmp`, folder removed | PASS on what was recorded (`912550a`, run before 4.4): folder removed, confirmed on A and then on B; no warning and the paths under `/run/devctl-update/tmp` seen on 4.4's first update (same `devctl-update`); 4.14's own update output not recorded |
+
+---
+
+## Stage 5: the clock module
+
+This stage has not been run. It connects a TinyRTC module (DS1307, with a
+CR2032 cell) to I2C0 on the 26-pin header, and checks that the board has the
+right time without a network. It needs a board that starts from the SSD and
+takes updates (4.2 and 4.4), and a build made at or after the commit
+`devctl-clock: the boot log says whether the clock module set the time`.
+
+You need a soldering iron, a multimeter, two 4.7 kΩ resistors, wires for the
+26-pin header (it is sold without pins) and a CR2032.
+
+**5 V on a signal pin can destroy the H5**, whose pins allow 3.6 V at most.
+Do 5.1 before SDA or SCL touches the board, and connect or disconnect the
+module only with the board's power off.
+
+"The report" below is the one line that the board writes about the module at
+every start:
+
+```
+# journalctl -b -u devctl-clock-check --no-pager
+```
+
+### 5.1 The module alone: no 5 V on its signal pins
+
+**Do, with nothing connected.** Take the cell out of the module. Remove R5
+(marked `201`, next to D1), and R2 and R3 (both marked `332`, at the bottom
+edge). R1 and R8 are marked `332` too and stay. Then measure the resistance
+between SDA and VCC, and between SCL and VCC, on the module.
+
+**Must see.** Neither is about 3.3 kΩ. (About 3.3 kΩ means that R2 or R3 is
+still there.)
+
+**Do, with 5 V.** Board off. Connect only two wires: module VCC to pin 4 of
+the 26-pin header, module GND to pin 6. The cell stays out; SDA and SCL stay
+unconnected. Switch the board on and measure these against GND: header pin 1,
+header pin 4, module SDA, module SCL, and the `+` contact of the cell holder.
+Switch the board off.
+
+**Must see.** Pin 1: about 3.3 V. Pin 4: about 5 V. SDA and SCL: well below
+3.3 V. Cell holder: no voltage. **If one of them is wrong, stop here: do not
+connect SDA or SCL, and do not fit the cell.**
+
+**Result:** ______________
+(SDA to VCC: ______ SCL to VCC: ______ pin 1: ______ V, pin 4: ______ V,
+SDA: ______ V, SCL: ______ V, cell holder: ______ V)
+
+### 5.2 The first start with the module
+
+**Do.** Board off. Fit the cell. Connect all four wires, and the two
+resistors:
+
+| Module | Board, 26-pin header |
+|---|---|
+| VCC | pin 4 (5 V) |
+| GND | pin 6 (GND) |
+| SDA | pin 3, and 4.7 kΩ from pin 3 to pin 1 (3.3 V) |
+| SCL | pin 5, and 4.7 kΩ from pin 5 to pin 1 (3.3 V) |
+| SQ, DS, BAT | not connected (SQ and DS carry 5 V) |
+
+Switch the board on. Copy the new update file to `/data` (stage 4, "Before
+you start", step 6), install it and restart, as in 4.4 part 1. When the board
+is up again:
+
+```
+# cat /sys/class/rtc/rtc0/name /sys/class/rtc/rtc1/name
+# journalctl -b -u devctl-clock-check --no-pager
+# systemctl --failed
+# fw_printenv devctl_slot upgrade_available
+```
+
+**Must see.** `rtc-ds1307 <bus>-0068` (the module; `<bus>` is a number), then
+a name that starts with `sun6i-rtc` (the H5's own clock). One line from
+`clock-check`: for a module that was never set, `the clock module has lost its
+time ...` or `the clock module gives 2000-01-01...` is right; `no clock module
+found` is not. No failed unit. `devctl_slot` is the new slot and
+`upgrade_available=0`: the update was confirmed.
+
+**Result:** ______________
+(names: ______________, the report: ______________)
+
+### 5.3 NTP sets the module
+
+**Do.** With a network, check that `# timedatectl` says `System clock
+synchronized: yes`, then wait 15 minutes: the kernel writes the time to the
+module about every 11 minutes. Then:
+
+```
+# date -u; cat /sys/class/rtc/rtc0/date /sys/class/rtc/rtc0/time
+```
+
+**Must see.** The same date and time from both, to a second or two. (The
+module holds UTC.)
+
+**Result:** ______________
+
+### 5.4 The right time without a network
+
+**Do.** After 5.3, `# poweroff`, then cut the power for at least 10 minutes.
+Unplug the Ethernet cable and switch the Wi-Fi access point off. Switch the
+board on and log in on the serial console (there is no network for SSH):
+
+```
+# date -u
+# timedatectl
+# journalctl -b -u devctl-clock-check --no-pager
+```
+
+**Must see.** The right date and time, compared with a phone or the PC
+(`date -u` there). `System clock synchronized: no`. The report says `the clock
+module set the system time: <date>`, with the time of this start.
+
+**Result:** ______________
+(time off: ______ minutes, difference: ______ s)
+
+### 5.5 The drift
+
+**Do.** After 5.3, switch the board off for a day or more. Start it without a
+network, as in 5.4, and compare `# date -u` with the PC's clock at once.
+
+**Must see.** Nothing is required: write down the numbers. (A typical 20 ppm
+crystal gives up to about 2 seconds a day.)
+
+**Result:** ______________
+(hours without NTP: ______, difference: ______ s, the board is fast / slow)
+
+### 5.6 Without the module
+
+**Do.** Board off. Disconnect all four wires of the module. Switch the board
+on:
+
+```
+# ls /sys/class/rtc
+# journalctl -b -u devctl-clock-check --no-pager
+# systemctl --failed
+```
+
+**Must see.** The board starts as before. `ls` shows only `rtc1`. The report
+says `no clock module found: the time is not known until NTP answers`. No
+failed unit.
+
+**Result:** ______________
+
+### 5.7 The cell was removed
+
+**Do.** Board off. Connect the module again as in 5.2, take the cell out for a
+minute with the board still off, and leave it out. Switch the board on and
+read the report. Then board off, fit the cell, start with a network, and
+repeat 5.3.
+
+**Must see.** The report says `the clock module has lost its time ...` or `the
+clock module gives 2000-01-01...`. After the repeat of 5.3 the module has the
+right time again.
+
+**Result:** ______________
+(the report: ______________, right again after NTP: ______)
+
+---
+
+## Gate 5 summary
+
+| Step | Result |
+|---|---|
+| 5.1 The module alone: no 5 V on SDA or SCL, no voltage at the cell holder; header pin 1 3.3 V, pin 4 5 V | |
+| 5.2 First start: the module is `rtc0`, one line in the report, no failed unit, the update confirmed | |
+| 5.3 NTP sets the module | |
+| 5.4 The right time without a network; the report says the module set it | |
+| 5.5 Drift (seconds per day) | |
+| 5.6 Without the module: the board starts, `no clock module found`, no failed unit | |
+| 5.7 Cell removed: the report says the time was lost; right again after NTP | |
