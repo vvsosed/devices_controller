@@ -1,8 +1,10 @@
 # Devices Controller additions to the linux-mainline kernel for the Orange Pi
 # Zero Plus: everything on the way to the root file system on the USB SSD is
 # built in (there is no initramfs), the USB ports on the 13-pin header are
-# enabled, the SPI flash is /dev/mtd0 for U-Boot's environment, and the SDIO
-# controller of the Wi-Fi chip is enabled (driver: recipes-kernel/rtl8189fs).
+# enabled, the SPI flash is /dev/mtd0 for U-Boot's environment, the SDIO
+# controller of the Wi-Fi chip is enabled (driver: recipes-kernel/rtl8189fs),
+# and the battery-backed clock module on I2C0 is rtc0, from which the kernel
+# sets the system time.
 # The FIT image /boot/fitImage is made by oe-core's linux-yocto-fitimage recipe
 # from what this recipe deploys (kernel-fit-extra-artifacts, machine file).
 # Build-time assertions stop the build when any of that is missing from the
@@ -11,10 +13,12 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 
 # The recipe (kernel-yocto) merges a .cfg in SRC_URI into the configuration
-# itself. The patch was made with git format-patch in the recipe's source tree.
+# itself. The patches were made with git format-patch in the recipe's source
+# tree.
 SRC_URI:append:orange-pi-zero-plus = " \
     file://devctl.cfg \
     file://0001-arm64-dts-orangepi-zero-plus-enable-header-USB-ports.patch \
+    file://0002-arm64-dts-orangepi-zero-plus-add-the-TinyRTC-clock-m.patch \
 "
 
 # fdtget, for the device-tree assertion.
@@ -28,7 +32,8 @@ RRECOMMENDS:${KERNEL_PACKAGE_NAME}-base:orange-pi-zero-plus = ""
 # --- Assertion: the configuration has every line of devctl.cfg ---------------
 inherit devctl-config-assert
 
-DEVCTL_REQUIRED_CONFIG:orange-pi-zero-plus = " \
+# In single quotes: two values below hold double quotes.
+DEVCTL_REQUIRED_CONFIG:orange-pi-zero-plus = ' \
     CONFIG_USB_STORAGE=y \
     CONFIG_USB_UAS=y \
     CONFIG_BLK_DEV_SD=y \
@@ -60,13 +65,19 @@ DEVCTL_REQUIRED_CONFIG:orange-pi-zero-plus = " \
     CONFIG_SUNXI_WATCHDOG=y \
     CONFIG_SUN8I_THERMAL=y \
     CONFIG_NVMEM_SUNXI_SID=y \
+    CONFIG_RTC_DRV_DS1307=y \
+    CONFIG_RTC_HCTOSYS=y \
+    CONFIG_RTC_HCTOSYS_DEVICE="rtc0" \
+    CONFIG_RTC_SYSTOHC=y \
+    CONFIG_RTC_SYSTOHC_DEVICE="rtc0" \
     CONFIG_PANIC_TIMEOUT=10 \
-"
+'
 
-# --- Assertion: header USB ports, SPI flash and Wi-Fi are enabled in the DT ---
+# --- Assertion: header USB ports, flash, Wi-Fi and clock module in the DT ----
 # EHCI2, OHCI2, EHCI3, OHCI3: the ports on the 13-pin header (the SSD is on
 # one of them). SPI0, the controller of the flash: /dev/mtd0. MMC1, the SDIO
-# controller of the RTL8189FTV Wi-Fi chip (child node wifi@1).
+# controller of the RTL8189FTV Wi-Fi chip (child node wifi@1). I2C0: the clock
+# module on the 26-pin header.
 DEVCTL_KERNEL_DTB ??= ""
 DEVCTL_KERNEL_DTB:orange-pi-zero-plus = "allwinner/sun50i-h5-orangepi-zero-plus.dtb"
 DEVCTL_KERNEL_OKAY_NODES ??= ""
@@ -77,6 +88,16 @@ DEVCTL_KERNEL_OKAY_NODES:orange-pi-zero-plus = " \
     /soc/usb@1c1d400 \
     /soc/spi@1c68000 \
     /soc/mmc@1c10000 \
+    /soc/i2c@1c2ac00 \
+"
+# <node>:<property>=<string>. The clock module (DS1307) is rtc0, the clock the
+# kernel sets the system time from. The H5's own clock needs an alias too: its
+# driver can start first, and without one it takes the first free number, 0.
+DEVCTL_KERNEL_DT_STRINGS ??= ""
+DEVCTL_KERNEL_DT_STRINGS:orange-pi-zero-plus = " \
+    /soc/i2c@1c2ac00/rtc@68:compatible=dallas,ds1307 \
+    /aliases:rtc0=/soc/i2c@1c2ac00/rtc@68 \
+    /aliases:rtc1=/soc/rtc@1f00000 \
 "
 
 do_devctl_dtb_assert() {
@@ -91,8 +112,19 @@ do_devctl_dtb_assert() {
             bad="$bad $node"
         fi
     done
-    if [ -n "$bad" ]; then
-        bbfatal "devctl-dtb-assert: not okay in $dtb:$bad"
+    wrong=""
+    for entry in ${DEVCTL_KERNEL_DT_STRINGS}; do
+        node=${entry%%:*}
+        rest=${entry#*:}
+        prop=${rest%%=*}
+        value=$(fdtget -t s "$dtb" $node $prop 2>&1) || true
+        bbplain "devctl-dtb-assert: $node $prop: $value"
+        if [ "$value" != "${rest#*=}" ]; then
+            wrong="$wrong $entry"
+        fi
+    done
+    if [ -n "$bad$wrong" ]; then
+        bbfatal "devctl-dtb-assert: in $dtb: not okay:${bad:- none}; missing or different:${wrong:- none}"
     fi
 }
 addtask devctl_dtb_assert after do_compile before do_install do_deploy

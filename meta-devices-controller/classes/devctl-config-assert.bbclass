@@ -8,8 +8,9 @@
 # one message naming every entry that is not.
 #
 # Entries are compared as written. A string value is written with its quotes,
-# as Kconfig writes it: CONFIG_X="value" (use single quotes around the BitBake
-# value, or \"). A value containing a space cannot be listed.
+# as Kconfig writes it: CONFIG_X="value". Use single quotes around the BitBake
+# value then: BitBake keeps the backslash of a \". A value containing a space
+# cannot be listed.
 
 DEVCTL_REQUIRED_CONFIG ??= ""
 

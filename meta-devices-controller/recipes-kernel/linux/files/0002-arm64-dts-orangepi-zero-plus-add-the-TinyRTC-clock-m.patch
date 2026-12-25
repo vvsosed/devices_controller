@@ -1,0 +1,51 @@
+From e19a36e7f30978cbfde68604f41845c409df2564 Mon Sep 17 00:00:00 2001
+From: Devices Controller <devnull@localhost>
+Date: Fri, 25 Dec 2026 20:32:55 +0200
+Subject: [PATCH] arm64: dts: orangepi-zero-plus: add the TinyRTC clock module
+
+A TinyRTC module (DS1307, battery-backed) is connected to I2C0 on the
+26-pin header of the Devices Controller, so that the board has the right
+time without a network. The kernel sets the system time from rtc0 and
+writes NTP time back to it, so the module is rtc0. The H5's own clock,
+which has no battery on this board, gets rtc1: without an alias it can
+register first and take the free number 0.
+
+Upstream-Status: Inappropriate [configuration: the clock module is an add-on of this device]
+---
+ .../dts/allwinner/sun50i-h5-orangepi-zero-plus.dts  | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/allwinner/sun50i-h5-orangepi-zero-plus.dts b/arch/arm64/boot/dts/allwinner/sun50i-h5-orangepi-zero-plus.dts
+index b36256751..a9e68091b 100644
+--- a/arch/arm64/boot/dts/allwinner/sun50i-h5-orangepi-zero-plus.dts
++++ b/arch/arm64/boot/dts/allwinner/sun50i-h5-orangepi-zero-plus.dts
+@@ -24,6 +24,9 @@
+ 		ethernet0 = &emac;
+ 		ethernet1 = &rtl8189ftv;
+ 		serial0 = &uart0;
++		/* the clock module; the H5's own clock has no battery */
++		rtc0 = &ds1307;
++		rtc1 = &rtc;
+ 	};
+ 
+ 	chosen {
+@@ -89,6 +92,16 @@
+ 	};
+ };
+ 
++/* 26-pin header: SDA on pin 3, SCL on pin 5 */
++&i2c0 {
++	status = "okay";
++
++	ds1307: rtc@68 {
++		compatible = "dallas,ds1307";
++		reg = <0x68>;
++	};
++};
++
+ &mmc0 {
+ 	vmmc-supply = <&reg_vcc3v3>;
+ 	disable-wp;
+-- 
+2.56.1
+
