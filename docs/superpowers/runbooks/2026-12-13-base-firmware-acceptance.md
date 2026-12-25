@@ -32,7 +32,7 @@ Related: spec `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
 
 | | |
 |---|---|
-| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4), 4.4 part 1; 2026-12-23: 4.4 part 2 (date reported), 4.5 to 4.11, 4.13, 4.12; 2026-12-24: 3.19 at level 0; 2026-12-25: 3.20 (SSH and PC parts) |
+| Date of the run | 2026-12-14: stages 0 and 1, steps 2.2 and 2.4 to 2.13 (2.12 not complete); 2026-12-16: 2.1, 2.12, 2.14, 2.15, 3.1, 3.3, 3.6 to 3.8; 2026-12-19: 3.4, 3.9, 3.10, 3.13 to 3.15, 3.17 to 3.19, the checks of 3.11 and 3.12, 4.1 to 4.3; 2026-12-21: 4.14 (before 4.4), 4.4 part 1; 2026-12-23: 4.4 part 2 (date reported), 4.5 to 4.11, 4.13, 4.12; 2026-12-24: 3.19 at level 0; 2026-12-25: 3.20 |
 | Board (marking, revision; SoC from 0.1) | SoC H5 (`soc=00001718(H5)`), `Model: Xunlong Orange Pi Zero Plus`; marking and revision not recorded |
 | Build commit | `cb841a7` up to the first run of 2.2; `b67edde` from 2.5 on; image of `70b4523` from the repeat of 2.8 on (U-Boot unchanged); image of `3ec1bbb` from 3.19 on; image of `912550a` from 4.14 on, installed by update (U-Boot unchanged); images of `5a68abd` for 3.19 at level 0 and of `99ffe2c` for 3.20, installed by update (U-Boot unchanged) |
 | U-Boot size (bytes) and sha256 | 853893, `cfeb71fe7920daac4d5254943e8db1c269dc318085060b52896d3b878837c5e9` (`cb841a7`); 853893, `60548152c6d79a129bccb8a643c5c39feba4e73efa40e062ea971fcc315d9e24` (`b67edde`) |
@@ -1896,16 +1896,20 @@ terminal when `/usr/share/terminfo` lacks the one the terminal reports; the
 image has no `/usr/share/terminfo`), and nano draws its screen and the file
 holds the line typed.
 
-**Result:** SSH and PC parts PASS (2026-12-25, image of `99ffe2c` installed
-into slot B and confirmed; the commands run in a login shell, `sh -l`, over
-SSH). `nano nano` (a non-login shell has neither). `tmux 3.6a`,
-`GNU nano, version 9.0`, `curl 8.19.0` (OpenSSL 3.5.9), `rsync version 3.5.1`.
-`no vi`; `busybox vi` answers `vi: applet not found`, exit 127. curl `200`.
-`capture-pane` shows nano's title bar, `GNU nano 9.0  /tmp/tmux-check`.
-`editor nano`, `mode-keys emacs`. `xterm-256color`, then `vt220`. rsync from
-the PC listed `README.md` and ended with `sent ... bytes`; the copy on the board
-has the same SHA-256 as the PC's. The serial console part (`echo "$TERM"`,
-nano): not run yet.
+**Result:** PASS (2026-12-25, image of `99ffe2c` installed into slot B and
+confirmed). Over SSH, in a login shell (`sh -l`): `nano nano` (a non-login
+shell has neither). `tmux 3.6a`, `GNU nano, version 9.0`, `curl 8.19.0`
+(OpenSSL 3.5.9), `rsync version 3.5.1`. `no vi`; `busybox vi` answers
+`vi: applet not found`, exit 127. curl `200`. `capture-pane` shows nano's
+title bar, `GNU nano 9.0  /tmp/tmux-check`. `editor nano`, `mode-keys emacs`.
+`xterm-256color`, then `vt220`. rsync from the PC listed `README.md` and ended
+with `sent ... bytes`; the copy on the board has the same SHA-256 as the PC's.
+On the serial console, run by Claude Code from the PC (a script typing the
+keys; it answered the console's cursor-position query with 24 rows and 80
+columns, as a terminal does): `vt220`; nano drew its title bar
+(`GNU nano 9.0  /tmp/nano-check`) and its two help lines, `Ctrl-O`, `Enter`
+wrote the file (`[ Wrote 1 line ]`), `Ctrl-X` returned to the prompt, and
+`cat` shows the line typed.
 
 ---
 
@@ -1932,7 +1936,7 @@ nano): not run yet.
 | 3.17 Lost-key recovery: claims again with a new key | Old key refused, new key works, password refused; the serial console's output not recorded |
 | 3.18 Degraded boot: SSH refused, serial works, no failed unit | PASS; recovered by provisioning the SSD again |
 | 3.19 One log daemon; quiet Wi-Fi driver (level `0`) | PASS, image of `5a68abd`: level 0, 581 lines, 0 `RTW` (journal, `dmesg`, serial console), no second copies, neither daemon. Before it, PASS against the level-`2` Must-see, image of `3ec1bbb`: 687 lines, 84 `RTW`, no second copies, level 2, neither daemon (`70b4523`: 2445, 1492, copies, level 4, both) |
-| 3.20 Administration tools: tmux, nano, curl, rsync; no vi | SSH and PC parts PASS, image of `99ffe2c`; the serial console part not run yet |
+| 3.20 Administration tools: tmux, nano, curl, rsync; no vi | PASS, image of `99ffe2c`: over SSH, from the PC (rsync) and on the serial console (`vt220`, nano) |
 
 ---
 
