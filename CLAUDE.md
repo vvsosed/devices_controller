@@ -27,6 +27,11 @@ Without the two variables the downloads and the cache land inside `build/` and
 
 ## Standing rules
 
+- `main` changes only through a pull request on GitHub, merged by squash; the
+  branch is deleted after the merge, so start the next one from the updated
+  `main`. The check `host tests` (`.github/workflows/ci.yml`, `make test`) must
+  pass. It does not run the Yocto build: run `make build` on the build host
+  when a change touches the layer.
 - Builds run only through `scripts/kas-container` (Docker). Never run bitbake
   on the host. Never edit files inside the upstream layer directories
   (`bitbake/`, `openembedded-core/`, `meta-*` other than `meta-devices-controller/`).

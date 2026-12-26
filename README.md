@@ -31,7 +31,8 @@ Every statement about the board here is one of three kinds: "the build checks
 this", a result the runbook records (with its step), or "not yet verified on
 hardware".
 
-**Checked by `make test` on the build host (no board needed):**
+**Checked by `make test`, on the build host and on GitHub for every pull request
+(no board needed):**
 
 - shell tests for the slot helper (`devctl-slot`), the data-partition
   preparation (including the blank-versus-damaged decision), the pre-init, the

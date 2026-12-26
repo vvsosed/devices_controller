@@ -1,0 +1,31 @@
+# The host tests (`make test`) for every pull request to main. The ruleset of
+# main requires the check "host tests": renaming the job means changing the
+# ruleset too, or no pull request can be merged.
+#
+# The Yocto build does not run here: it needs hours and the signing key. Its
+# build-time assertions run only in `make build` on the build host.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a pull request stops the run of the push before it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  host-tests:
+    name: host tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Pinned to a commit: a tag can be moved.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make test

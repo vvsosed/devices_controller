@@ -21,7 +21,10 @@ while IFS= read -r t; do
 	[ -n "$t" ] && [ "$(basename "$(dirname "$t")")" = tests ] || continue
 	count=$((count + 1))
 	echo "-- $t"
-	if ! sh "$t"; then
+	# Some tests send signals to the scripts. A shell cannot restore a signal
+	# that was ignored when it started (GitHub's runner ignores SIGPIPE, a
+	# background job SIGINT and SIGQUIT), so env (GNU) resets them all.
+	if ! env --default-signal sh "$t"; then
 		failed="$failed $t"
 	fi
 done <<EOF
