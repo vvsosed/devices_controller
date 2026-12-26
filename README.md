@@ -70,12 +70,13 @@ hardware".
 **Verified on the board: what the runbook records.** A successful build
 proves nothing about the board. The owner runs the runbook (stages 0 to 5,
 five gates); its results header and its gate summaries say what was run on
-the board and what was seen. As of 2026-12-19: gate 1 is passed (stages 0
+the board and what was seen. As of 2026-12-26: gate 1 is passed (stages 0
 and 1). The runbook has entries for every step of stage 2 but 2.3
 (provisioning over the network), for every step of stage 3 but 3.2 and 3.5
-(Ethernet) and the optional 3.16, and for 4.1 to 4.3; some of them say what
-was not recorded. Gates 2, 3 and 4 are not passed yet. Of stage 5 (the clock
-module) 5.2 to 5.4 have results (2026-12-26), 5.2 without its meter readings.
+(Ethernet) and the optional 3.16, and for every step of stage 4 (updates);
+some of them say what was not recorded. Gates 2 and 3 are not passed yet. Of
+stage 5 (the clock module) 5.2 to 5.4 have results, 5.2 without its meter
+readings.
 A step without a result there is not verified, and a claim about the board in
 any other document needs a runbook result.
 
@@ -401,11 +402,21 @@ anyone there (SSH is off in a degraded boot); after three such starts U-Boot
 returns to the old slot. So an update that breaks `/data` rolls back by
 itself. U-Boot is never updated by an update file.
 
-Updates are runbook stage 4 (4.1 to 4.14). On the board: 4.1 (a normal boot
-writes nothing to the flash) and 4.2 (install into the other slot, its trial
-and confirmation) are PASS, and 4.3 (the claim, the name, Wi-Fi and `/etc`
-kept) is PASS on the board's side. 4.4 to 4.14, among them rollback, the
-refusals, the power cut and an erased environment, have not been run yet.
+Updates are runbook stage 4 (4.1 to 4.14), run on the board from 2026-12-19 to
+2026-12-23. PASS there:
+
+- a normal boot writes nothing to the flash (4.1); an update installs into the
+  other slot and is confirmed after its trial (4.2);
+- refused: a second update before the reboot (4.5), a file signed with another
+  key and a file with one byte changed (4.6);
+- back to the old slot by itself: from a slot that cannot be loaded (4.8), from
+  a system that panics at every start (4.9) and from a trial without `/data`
+  (4.12);
+- after a power cut during the write the old slot starts, and the next update
+  works (4.10); an update works with the U-Boot environment erased (4.11).
+
+The runbook's gate 4 summary has the other steps (4.3, 4.4, 4.7, 4.13 and 4.14)
+and says what was not recorded.
 
 ## Clock module (TinyRTC)
 
@@ -521,3 +532,15 @@ result yet (5.5 to 5.7).
   power-off, and change the cell when it is behind.
 - Everything about the board's behaviour rests on the runbook, which has been
   run only in part (see "Build status").
+
+## Licence
+
+MIT, see `LICENSE`. Two parts come from other projects:
+
+- `scripts/kas-container` is from kas (Siemens AG), under the MIT notice at its
+  top;
+- the patches in `meta-devices-controller/recipes-kernel/linux/files/` change a
+  file of the Linux kernel and are under that file's licence (GPL-2.0+ or MIT).
+
+The licence covers this repository, not a built image: U-Boot, the kernel, the
+Wi-Fi driver and the packages in an image keep their own licences.
