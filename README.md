@@ -50,7 +50,8 @@ hardware".
   design needs are present;
 - in the kernel's device tree: the USB ports on the header, the SPI flash, the
   Wi-Fi controller and the clock module's bus are on, and the clock module is
-  `rtc0`, the clock the kernel sets the time from;
+  `rtc0`, the clock the kernel sets the time from; the CPU's speeds are 408, 648
+  and 816 MHz, and the 80 °C limit slows it down;
 - in the root file system: `/boot/fitImage` is a real file, not a link; the
   pre-init is the first program the kernel starts; `/data` exists as an empty
   mount point; the U-Boot environment tools have their flash layout and the
@@ -73,10 +74,10 @@ five gates); its results header and its gate summaries say what was run on
 the board and what was seen. As of 2026-12-26: gate 1 is passed (stages 0
 and 1). The runbook has entries for every step of stage 2 but 2.3
 (provisioning over the network), for every step of stage 3 but 3.2 and 3.5
-(Ethernet) and the optional 3.16, and for every step of stage 4 (updates);
-some of them say what was not recorded. Gates 2 and 3 are not passed yet. Of
-stage 5 (the clock module) 5.2 to 5.4 have results, 5.2 without its meter
-readings.
+(Ethernet), the optional 3.16 and 3.21 (the CPU slows down when it is hot), and
+for every step of stage 4 (updates); some of them say what was not recorded.
+Gates 2 and 3 are not passed yet. Of stage 5 (the clock module) 5.2 to 5.4 have
+results, 5.2 without its meter readings.
 A step without a result there is not verified, and a claim about the board in
 any other document needs a runbook result.
 
@@ -508,6 +509,10 @@ result yet (5.5 to 5.7).
   starts is not reset by a watchdog. From systemd on, the SoC's watchdog is fed
   by systemd; the longest period on this SoC is 16 s. The kernel restarts 10 s
   after a panic.
+- The CPU runs at 816 MHz at most, although the H5 can go faster: that needs a
+  higher CPU voltage, and how this board switches it is not confirmed. At 80 °C
+  the kernel slows the CPU down, to 408 MHz if needed, and at 100 °C it shuts the
+  system down (the slowing down: runbook 3.21, not yet verified on hardware).
 - Development keys and an empty root password until the device is claimed. The
   signing key is generated on the build machine (`make keys`).
 - The Wi-Fi driver prints nothing, not even its errors: every level that keeps

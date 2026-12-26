@@ -206,7 +206,8 @@ built and which checks passed. The runbook's result fields are for the owner.
 
 - Specs (the reason behind a requirement): `docs/superpowers/specs/`, the base
   firmware in `2026-12-13-base-firmware-design.md`, the clock module (TinyRTC)
-  in `2026-12-25-tinyrtc-clock-design.md`
+  in `2026-12-25-tinyrtc-clock-design.md`, the CPU slowing down when hot in
+  `2026-12-26-cpu-thermal-throttling-design.md`
 - Plans: `docs/superpowers/plans/`, same names without `-design`
 - Hardware acceptance runbook: `docs/superpowers/runbooks/2026-12-13-base-firmware-acceptance.md`
   (the single source for the commands the owner types)

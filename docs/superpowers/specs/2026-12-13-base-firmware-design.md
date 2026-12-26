@@ -435,6 +435,8 @@ seven minutes at 1.5 Mbaud, seconds over Ethernet.
   against the H2+ board's device tree (SPI flash, LEDs, thermal trip points,
   relay GPIO, 1-Wire) and none applies here. CPU thermal protection uses what
   upstream defines for the H5; the builder checks the sensor driver is enabled.
+  (Since 2026-12-26 the CPU also has the speeds to slow down with:
+  `2026-12-26-cpu-thermal-throttling-design.md`.)
 - **U-Boot:** 2026.01 from openembedded-core with meta-sunxi's additions,
   including the Trusted Firmware stage. This repo adds: booting from SPI flash
   in SPL and SPI flash support in U-Boot proper; environment in SPI flash,

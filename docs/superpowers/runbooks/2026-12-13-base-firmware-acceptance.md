@@ -1917,6 +1917,72 @@ wrote the file (`[ Wrote 1 line ]`), `Ctrl-X` returned to the prompt, and
 
 ---
 
+### 3.21 The CPU slows down when it is hot
+
+This step needs an image built at or after the commit
+`linux: the CPU slows down at 80 degrees`. Nothing gets hot: the kernel is told
+a simulated temperature. **Never write 100000 or more into `emul_temp`:** that
+is the limit at which the kernel shuts the board down. The simulated temperature
+and the speed limit of part 3 are gone after a restart.
+
+**1. The speeds.** Over SSH, in one session for all three parts:
+
+```
+# P=/sys/devices/system/cpu/cpufreq/policy0; Z=/sys/class/thermal/thermal_zone0
+# C=/sys/class/thermal/cooling_device0
+# cat $P/scaling_driver $P/scaling_governor $P/scaling_available_frequencies
+# cat $Z/type $Z/temp $C/type $C/max_state
+# sleep 10; cat $P/scaling_cur_freq
+# (while :; do :; done) & L=$!
+# sleep 2; cat $P/scaling_cur_freq
+```
+
+**Must see.** `cpufreq-dt`, `schedutil`, `408000 648000 816000`. `cpu-thermal`
+with the real temperature, `cpufreq-cpu0`, `2`. At rest mostly `408000` (reading
+it takes some work, so another speed now and then is no fault). Under load
+`816000`.
+
+**2. Hot, then cool again.** The load from part 1 still runs:
+
+```
+# for t in 79000 82000 84000 81000 79000 70000; do echo $t > $Z/emul_temp; sleep 2; echo "$t: state $(cat $C/cur_state), $(cat $P/scaling_cur_freq)"; done
+# echo 0 > $Z/emul_temp; sleep 2; cat $Z/temp $C/cur_state
+```
+
+**Must see.** Six lines:
+
+| Simulated | State | Speed | Why |
+|---|---|---|---|
+| 79000 | 0 | 816000 | below the limit |
+| 82000 | 1 | 648000 | over 80 °C: one step |
+| 84000 | 2 | 408000 | still rising: the second step |
+| 81000 | 1 | 648000 | falling: one step back |
+| 79000 | 1 | 648000 | not yet below 78 °C |
+| 70000 | 0 | 816000 | cool again |
+
+Then the real temperature, and `0`.
+
+**3. Many changes of speed.** 4000 changes under load, each one waited for, then
+the end of the load. (If the first line does not end within a few minutes, stop
+it with `Ctrl-C` and record it: a change did not happen.)
+
+```
+# to() { echo $1 > $P/scaling_max_freq; f=; until [ "$f" = $1 ]; do read f < $P/scaling_cur_freq; done; }
+# i=0; while [ $i -lt 2000 ]; do to 408000; to 816000; i=$((i+1)); done; echo "done: $i"
+# kill $L; cat $P/scaling_max_freq
+# dmesg | grep -i -e cpufreq -e 'opp' -e thermal -e 'rcu.*stall' -e 'lockup'
+# uptime; systemctl --failed --no-legend
+```
+
+**Must see.** `done: 2000`, `816000`, no line about an error, a stall or a lockup, the
+board did not restart, and no failed unit.
+
+**Result:** ______________
+(at rest: ______, under load: ______; the six lines: ______________; changes of
+speed: ______________)
+
+---
+
 ## Gate 3 summary
 
 | Step | Result |
@@ -1941,6 +2007,7 @@ wrote the file (`[ Wrote 1 line ]`), `Ctrl-X` returned to the prompt, and
 | 3.18 Degraded boot: SSH refused, serial works, no failed unit | PASS; recovered by provisioning the SSD again |
 | 3.19 One log daemon; quiet Wi-Fi driver (level `0`) | PASS, image of `5a68abd`: level 0, 581 lines, 0 `RTW` (journal, `dmesg`, serial console), no second copies, neither daemon. Before it, PASS against the level-`2` Must-see, image of `3ec1bbb`: 687 lines, 84 `RTW`, no second copies, level 2, neither daemon (`70b4523`: 2445, 1492, copies, level 4, both) |
 | 3.20 Administration tools: tmux, nano, curl, rsync; no vi | PASS, image of `99ffe2c`: over SSH, from the PC (rsync) and on the serial console (`vt220`, nano) |
+| 3.21 CPU speeds at rest and under load; slows down at a simulated 82 °C and recovers; 4000 changes of speed | |
 
 ---
 
