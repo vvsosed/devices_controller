@@ -3,8 +3,8 @@
 # built in (there is no initramfs), the USB ports on the 13-pin header are
 # enabled, the SPI flash is /dev/mtd0 for U-Boot's environment, the SDIO
 # controller of the Wi-Fi chip is enabled (driver: recipes-kernel/rtl8189fs),
-# and the battery-backed clock module on I2C0 is rtc0, from which the kernel
-# sets the system time.
+# the battery-backed clock module on I2C0 is rtc0, from which the kernel sets
+# the system time, and the CPU slows down when it is hot.
 # The FIT image /boot/fitImage is made by oe-core's linux-yocto-fitimage recipe
 # from what this recipe deploys (kernel-fit-extra-artifacts, machine file).
 # Build-time assertions stop the build when any of that is missing from the
@@ -19,6 +19,7 @@ SRC_URI:append:orange-pi-zero-plus = " \
     file://devctl.cfg \
     file://0001-arm64-dts-orangepi-zero-plus-enable-header-USB-ports.patch \
     file://0002-arm64-dts-orangepi-zero-plus-add-the-TinyRTC-clock-m.patch \
+    file://0003-arm64-dts-orangepi-zero-plus-let-the-CPU-slow-down-w.patch \
 "
 
 # fdtget, for the device-tree assertion.
@@ -65,6 +66,13 @@ DEVCTL_REQUIRED_CONFIG:orange-pi-zero-plus = ' \
     CONFIG_SUNXI_WATCHDOG=y \
     CONFIG_SUN8I_THERMAL=y \
     CONFIG_NVMEM_SUNXI_SID=y \
+    CONFIG_CPUFREQ_DT=y \
+    CONFIG_CPUFREQ_DT_PLATDEV=y \
+    CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y \
+    CONFIG_CPU_THERMAL=y \
+    CONFIG_CPU_FREQ_THERMAL=y \
+    CONFIG_THERMAL_DEFAULT_GOV_STEP_WISE=y \
+    CONFIG_THERMAL_EMULATION=y \
     CONFIG_RTC_DRV_DS1307=y \
     CONFIG_RTC_HCTOSYS=y \
     CONFIG_RTC_HCTOSYS_DEVICE="rtc0" \
@@ -128,6 +136,50 @@ do_devctl_dtb_assert() {
     fi
 }
 addtask devctl_dtb_assert after do_compile before do_install do_deploy
+
+# --- Assertion: the CPU's speeds, and the way from the temperature to them ---
+# The speeds are exactly these. Without a CPU supply in the device tree the
+# kernel changes the speed only and would use any speed in the table, whatever
+# the CPU's voltage is: a faster one needs the supply first. And the 80 degree
+# limit (cpu-hot) slows down the CPU: a cooling device is made for the first
+# core, which stands for all four.
+DEVCTL_KERNEL_CPU_SPEEDS ??= ""
+DEVCTL_KERNEL_CPU_SPEEDS:orange-pi-zero-plus = "408000000 648000000 816000000"
+
+do_devctl_cpu_speed_assert() {
+    [ -n "${DEVCTL_KERNEL_CPU_SPEEDS}" ] || return 0
+    dtb=${B}/arch/${ARCH}/boot/dts/${DEVCTL_KERNEL_DTB}
+    [ -f "$dtb" ] || bbfatal "devctl-cpu-speed-assert: $dtb was not built"
+    bad=""
+    speeds=""
+    for opp in $(fdtget -l "$dtb" /opp-table-cpu 2>/dev/null || true); do
+        # opp-hz has 64 bits: two numbers, the upper one 0.
+        hz=$(fdtget -t u "$dtb" /opp-table-cpu/$opp opp-hz 2>&1) || true
+        speeds="$speeds ${hz#0 }"
+    done
+    bbplain "devctl-cpu-speed-assert: speeds:${speeds:- none}"
+    [ "$speeds" = " ${DEVCTL_KERNEL_CPU_SPEEDS}" ] || bad="$bad speeds"
+    table=$(fdtget -t x "$dtb" /opp-table-cpu phandle 2>/dev/null) || table=none
+    for cpu in 0 1 2 3; do
+        used=$(fdtget -t x "$dtb" /cpus/cpu@$cpu operating-points-v2 2>/dev/null) || used=missing
+        [ "$used" = "$table" ] || bad="$bad cpu@$cpu"
+    done
+    zone=/thermal-zones/cpu-thermal
+    limit=$(fdtget -t u "$dtb" $zone/trips/cpu-hot temperature 2>&1) || true
+    type=$(fdtget -t s "$dtb" $zone/trips/cpu-hot type 2>&1) || true
+    bbplain "devctl-cpu-speed-assert: cpu-hot: $limit, $type"
+    [ "$limit $type" = "80000 passive" ] || bad="$bad cpu-hot"
+    hot=$(fdtget -t x "$dtb" $zone/trips/cpu-hot phandle 2>/dev/null) || hot=none
+    trip=$(fdtget -t x "$dtb" $zone/cooling-maps/map0 trip 2>/dev/null) || trip=missing
+    [ "$trip" = "$hot" ] || bad="$bad map0:trip"
+    core=$(fdtget -t x "$dtb" /cpus/cpu@0 phandle 2>/dev/null) || core=none
+    cools=$(fdtget -t x "$dtb" $zone/cooling-maps/map0 cooling-device 2>/dev/null) || cools=missing
+    [ "${cools%% *}" = "$core" ] || bad="$bad map0:cooling-device"
+    if [ -n "$bad" ]; then
+        bbfatal "devctl-cpu-speed-assert: in $dtb: wrong or missing:$bad; the speeds must be ${DEVCTL_KERNEL_CPU_SPEEDS}"
+    fi
+}
+addtask devctl_cpu_speed_assert after do_compile before do_install do_deploy
 
 # --- Assertion: U-Boot's bootm can load the kernel ---------------------------
 # U-Boot loads the FIT at 0x4B000000 and decompresses the kernel to
