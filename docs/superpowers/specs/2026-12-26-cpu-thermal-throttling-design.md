@@ -34,10 +34,10 @@ the speed changes.
 |---|---|
 | The kernel's drivers for this are already on; only the list of speeds is missing from the board's device tree | kernel source and configuration |
 | The kernel's H5 list asks for 1.00 V at 408 MHz, 1.04 V at 648 MHz, 1.08 V at 816 MHz, 1.12 to 1.30 V above | kernel source |
-| The board ran 30 minutes at full load at 816 MHz, 55.3 °C at most | runbook 2.15 |
+| The board ran 30 minutes at full load, 55.3 °C at most; the speed was not recorded, U-Boot sets 816 MHz | runbook 2.15; U-Boot source |
 | Without a CPU supply in the device tree the driver changes the speed only. It would then use every speed in the list, whatever the voltage is | kernel source |
-| Armbian switches this board's CPU voltage between 1.1 and 1.3 V with pin PL6. The mainline kernel does not describe it for this board, and no schematic or measurement was found | Armbian's patches |
-| With some divider settings of the CPU's clock (M or P above 1) the chip can lock up. For 408, 648 and 816 MHz the kernel picks M = 1 and P = 1 | Armbian's patches; calculated from the kernel's search |
+| Armbian switches this board's CPU voltage between 1.1 and 1.3 V with pin PL6. The mainline kernel does not describe it for this board. A patch for it from 2019, never merged, calculates 1.11 and 1.31 V from the schematic and says that it was not tested on a board. Both are enough for 816 MHz. Not measured, and not known: which of the two the board has while nothing drives PL6 | Armbian's patches; [the 2019 patch](https://lkml.iu.edu/hypermail/linux/kernel/1901.3/06714.html) |
+| With some divider settings of the CPU's clock (M or P above 1) the chip can lock up. For 408, 648 and 816 MHz the kernel picks M = 1 and P = 1. U-Boot sets its 816 MHz with M = 2, so the first change after every start is from M = 2 to M = 1; the kernel runs the CPU from the 24 MHz clock meanwhile | Armbian's patches; calculated from the kernel's search; U-Boot source |
 | Cooling goes one step further each time a reading (four a second) is higher than the one before, and ends when the temperature falls below 78 °C | kernel source |
 | The kernel can be given a simulated temperature (`emul_temp`), unless the real one is at the 100 °C limit | kernel source |
 
@@ -62,9 +62,13 @@ supply the CPU would run at up to 1152 MHz at an unknown voltage.
   of them, because the runbook step uses it.
 - **Build check:** a new task, `devctl_cpu_speed_assert`, reads the built device
   tree and stops the build unless the speeds are exactly these three, all four
-  cores use them, and the 80 °C limit slows down the CPU.
-- **Runbook:** step 3.21 checks the speeds at rest and under load, the slowing
-  down with a simulated temperature, and several thousand speed changes.
+  cores share them, no core has a supply (the kernel would change its voltage),
+  and the 80 °C limit slows down the CPU.
+- **Runbook:** step 3.21 checks that the sensor reports, the speeds at rest and
+  under load, the slowing down with a simulated temperature, that the CPU really
+  is slower, several thousand speed changes, and ten restarts.
 
 It reaches the board as an update file. The device tree is in the slot image, so
-U-Boot does not change, and an image that does not start rolls back.
+U-Boot does not change, and U-Boot goes back to the old slot after three failed
+starts. A hang before systemd is not restarted by a watchdog, though: then someone
+has to switch the board off and on.

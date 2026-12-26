@@ -51,7 +51,8 @@ hardware".
 - in the kernel's device tree: the USB ports on the header, the SPI flash, the
   Wi-Fi controller and the clock module's bus are on, and the clock module is
   `rtc0`, the clock the kernel sets the time from; the CPU's speeds are 408, 648
-  and 816 MHz, and the 80 °C limit slows it down;
+  and 816 MHz, the kernel cannot change its voltage, and the 80 °C limit slows
+  it down;
 - in the root file system: `/boot/fitImage` is a real file, not a link; the
   pre-init is the first program the kernel starts; `/data` exists as an empty
   mount point; the U-Boot environment tools have their flash layout and the
@@ -511,8 +512,9 @@ result yet (5.5 to 5.7).
   after a panic.
 - The CPU runs at 816 MHz at most, although the H5 can go faster: that needs a
   higher CPU voltage, and how this board switches it is not confirmed. At 80 °C
-  the kernel slows the CPU down, to 408 MHz if needed, and at 100 °C it shuts the
-  system down (the slowing down: runbook 3.21, not yet verified on hardware).
+  the kernel slows the CPU down, to 408 MHz if needed (runbook 3.21, not yet
+  verified on hardware). At 100 °C it shuts the system down; that is from the
+  kernel's source, no runbook step tests it.
 - Development keys and an empty root password until the device is claimed. The
   signing key is generated on the build machine (`make keys`).
 - The Wi-Fi driver prints nothing, not even its errors: every level that keeps

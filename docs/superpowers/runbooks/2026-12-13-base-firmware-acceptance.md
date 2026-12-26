@@ -1922,25 +1922,35 @@ wrote the file (`[ Wrote 1 line ]`), `Ctrl-X` returned to the prompt, and
 This step needs an image built at or after the commit
 `linux: the CPU slows down at 80 degrees`. Nothing gets hot: the kernel is told
 a simulated temperature. **Never write 100000 or more into `emul_temp`:** that
-is the limit at which the kernel shuts the board down. The simulated temperature
-and the speed limit of part 3 are gone after a restart.
+is the limit at which the kernel shuts the board down.
 
-**1. The speeds.** Over SSH, in one session for all three parts:
+**1. The sensor and the speeds.** Over SSH, in one session for parts 1 to 3:
 
 ```
 # P=/sys/devices/system/cpu/cpufreq/policy0; Z=/sys/class/thermal/thermal_zone0
 # C=/sys/class/thermal/cooling_device0
 # cat $P/scaling_driver $P/scaling_governor $P/scaling_available_frequencies
 # cat $Z/type $Z/temp $C/type $C/max_state
-# sleep 10; cat $P/scaling_cur_freq
+# grep ths /proc/interrupts; sleep 5; grep ths /proc/interrupts
+# sleep 10; read f < $P/scaling_cur_freq; echo $f
 # (while :; do :; done) & L=$!
 # sleep 2; cat $P/scaling_cur_freq
 ```
 
 **Must see.** `cpufreq-dt`, `schedutil`, `408000 648000 816000`. `cpu-thermal`
-with the real temperature, `cpufreq-cpu0`, `2`. At rest mostly `408000` (reading
-it takes some work, so another speed now and then is no fault). Under load
-`816000`.
+with the real temperature, `cpufreq-cpu0`, `2`. The count of `ths`, the
+temperature sensor, rises by about 20 or more in the 5 seconds: only this tells
+the kernel about a real temperature, the simulated one goes around it. At rest
+`408000` or `648000`. Under load `816000`.
+
+If you stop anywhere before the end of part 3, clean up. A simulated temperature
+that stays hides the real one, and the CPU would not slow down at 80 °C:
+
+```
+# kill $L; echo 0 > $Z/emul_temp; echo 816000 > $P/scaling_max_freq
+```
+
+(A restart does the same.)
 
 **2. Hot, then cool again.** The load from part 1 still runs:
 
@@ -1962,24 +1972,44 @@ it takes some work, so another speed now and then is no fault). Under load
 
 Then the real temperature, and `0`.
 
-**3. Many changes of speed.** 4000 changes under load, each one waited for, then
-the end of the load. (If the first line does not end within a few minutes, stop
-it with `Ctrl-C` and record it: a change did not happen.)
+**3. The speed is real, and many changes of it.** The numbers above are what the
+kernel believes. The same work, timed at both speeds, shows what the CPU does.
+Then 4000 changes under load, each one waited for, and the end of the load. (If
+the line that starts with `i=0` does not end within a few minutes, stop it with
+`Ctrl-C`, record it and clean up as above: a change did not happen.)
 
 ```
 # to() { echo $1 > $P/scaling_max_freq; f=; until [ "$f" = $1 ]; do read f < $P/scaling_cur_freq; done; }
+# work() { time sh -c 'i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done' 2>&1 | grep real; }
+# to 408000; work; to 816000; work
 # i=0; while [ $i -lt 2000 ]; do to 408000; to 816000; i=$((i+1)); done; echo "done: $i"
 # kill $L; cat $P/scaling_max_freq
-# dmesg | grep -i -e cpufreq -e 'opp' -e thermal -e 'rcu.*stall' -e 'lockup'
+# dmesg | grep -i -e cpufreq -e 'opp' -e thermal -e 'rcu.*stall' -e 'WARNING:'
 # uptime; systemctl --failed --no-legend
 ```
 
-**Must see.** `done: 2000`, `816000`, no line about an error, a stall or a lockup, the
-board did not restart, and no failed unit.
+**Must see.** The first `real` time is about twice the second. `done: 2000`,
+`816000`. From `dmesg` no error, stall or `WARNING:` (`Registered thermal
+governor` and `No trip points found for thermal-sensor id=1`, the graphics unit,
+are normal). The board did not restart, and no failed unit.
+
+**4. Ten restarts.** U-Boot sets the CPU's clock in another way than the kernel,
+so the first change after a start is one that part 3 does not have. It comes
+before systemd, where no watchdog helps. On the PC, about 15 minutes:
+
+```
+$ b() { ssh -o ConnectTimeout=5 -o ServerAliveInterval=5 -i devctl-<id>-id_ed25519 root@devices-controller-<id>.local "$@"; }
+$ for n in 1 2 3 4 5 6 7 8 9 10; do b reboot; sleep 45; until b 'echo "up $(cut -d. -f1 /proc/uptime) s, $(systemctl is-system-running --wait), warnings: $(dmesg | grep -c WARNING:)"'; do sleep 5; done; done
+```
+
+**Must see.** Ten lines, each with less than 120 s, `running` and
+`warnings: 0`. If no line comes for five minutes, stop with `Ctrl-C`, record
+what the serial console shows, and only then switch the board off and on.
 
 **Result:** ______________
-(at rest: ______, under load: ______; the six lines: ______________; changes of
-speed: ______________)
+(sensor count: ______; at rest: ______, under load: ______; the six lines:
+______________; the two times: ______; changes of speed: ______________;
+restarts: ______)
 
 ---
 
@@ -2007,7 +2037,7 @@ speed: ______________)
 | 3.18 Degraded boot: SSH refused, serial works, no failed unit | PASS; recovered by provisioning the SSD again |
 | 3.19 One log daemon; quiet Wi-Fi driver (level `0`) | PASS, image of `5a68abd`: level 0, 581 lines, 0 `RTW` (journal, `dmesg`, serial console), no second copies, neither daemon. Before it, PASS against the level-`2` Must-see, image of `3ec1bbb`: 687 lines, 84 `RTW`, no second copies, level 2, neither daemon (`70b4523`: 2445, 1492, copies, level 4, both) |
 | 3.20 Administration tools: tmux, nano, curl, rsync; no vi | PASS, image of `99ffe2c`: over SSH, from the PC (rsync) and on the serial console (`vt220`, nano) |
-| 3.21 CPU speeds at rest and under load; slows down at a simulated 82 °C and recovers; 4000 changes of speed | |
+| 3.21 CPU speeds at rest and under load; slows down at a simulated 82 °C and recovers; 4000 changes of speed; ten restarts | |
 
 ---
 

@@ -140,9 +140,12 @@ addtask devctl_dtb_assert after do_compile before do_install do_deploy
 # --- Assertion: the CPU's speeds, and the way from the temperature to them ---
 # The speeds are exactly these. Without a CPU supply in the device tree the
 # kernel changes the speed only and would use any speed in the table, whatever
-# the CPU's voltage is: a faster one needs the supply first. And the 80 degree
-# limit (cpu-hot) slows down the CPU: a cooling device is made for the first
-# core, which stands for all four.
+# the CPU's voltage is: a faster one needs the supply first. So no core has a
+# supply either: with one the kernel would change the voltage. The four cores
+# share one clock, and the table says so (opp-shared). And the 80 degree limit
+# (cpu-hot) slows down the CPU: a cooling device is made for the first core,
+# which stands for all four, if it has #cooling-cells. The other values of the
+# two limits are those the runbook step 3.21 counts on.
 DEVCTL_KERNEL_CPU_SPEEDS ??= ""
 DEVCTL_KERNEL_CPU_SPEEDS:orange-pi-zero-plus = "408000000 648000000 816000000"
 
@@ -159,16 +162,29 @@ do_devctl_cpu_speed_assert() {
     done
     bbplain "devctl-cpu-speed-assert: speeds:${speeds:- none}"
     [ "$speeds" = " ${DEVCTL_KERNEL_CPU_SPEEDS}" ] || bad="$bad speeds"
+    fdtget "$dtb" /opp-table-cpu opp-shared >/dev/null 2>&1 || bad="$bad opp-shared"
     table=$(fdtget -t x "$dtb" /opp-table-cpu phandle 2>/dev/null) || table=none
     for cpu in 0 1 2 3; do
         used=$(fdtget -t x "$dtb" /cpus/cpu@$cpu operating-points-v2 2>/dev/null) || used=missing
         [ "$used" = "$table" ] || bad="$bad cpu@$cpu"
+        for supply in cpu-supply cpu0-supply; do
+            if fdtget "$dtb" /cpus/cpu@$cpu $supply >/dev/null 2>&1; then
+                bad="$bad cpu@$cpu:$supply"
+            fi
+        done
     done
+    cells=$(fdtget -t u "$dtb" /cpus/cpu@0 '#cooling-cells' 2>/dev/null) || cells=missing
+    [ "$cells" = 2 ] || bad="$bad cpu@0:cooling-cells"
     zone=/thermal-zones/cpu-thermal
-    limit=$(fdtget -t u "$dtb" $zone/trips/cpu-hot temperature 2>&1) || true
-    type=$(fdtget -t s "$dtb" $zone/trips/cpu-hot type 2>&1) || true
-    bbplain "devctl-cpu-speed-assert: cpu-hot: $limit, $type"
-    [ "$limit $type" = "80000 passive" ] || bad="$bad cpu-hot"
+    # <limit>=<temperature>,<hysteresis>,<type>
+    for entry in cpu-hot=80000,2000,passive cpu-very-hot=100000,0,critical; do
+        trip=${entry%%=*}
+        limit=$(fdtget -t u "$dtb" $zone/trips/$trip temperature 2>&1) || true
+        below=$(fdtget -t u "$dtb" $zone/trips/$trip hysteresis 2>&1) || true
+        type=$(fdtget -t s "$dtb" $zone/trips/$trip type 2>&1) || true
+        bbplain "devctl-cpu-speed-assert: $trip: $limit,$below,$type"
+        [ "$limit,$below,$type" = "${entry#*=}" ] || bad="$bad $trip"
+    done
     hot=$(fdtget -t x "$dtb" $zone/trips/cpu-hot phandle 2>/dev/null) || hot=none
     trip=$(fdtget -t x "$dtb" $zone/cooling-maps/map0 trip 2>/dev/null) || trip=missing
     [ "$trip" = "$hot" ] || bad="$bad map0:trip"
