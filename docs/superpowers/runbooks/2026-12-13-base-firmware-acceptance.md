@@ -1974,12 +1974,16 @@ Then the real temperature, and `0`.
 
 **3. The speed is real, and many changes of it.** The numbers above are what the
 kernel believes. The same work, timed at both speeds, shows what the CPU does.
-Then 4000 changes under load, each one waited for, and the end of the load. (If
-the line that starts with `i=0` does not end within a few minutes, stop it with
-`Ctrl-C`, record it and clean up as above: a change did not happen.)
+Then 4000 changes under load, each one waited for, and the end of the load;
+about two minutes. (If the line that starts with `i=0` does not end within five
+minutes, stop it with `Ctrl-C`, record it and clean up as above: a change did
+not happen.) The pause, `sleep 0.01`, is needed: when the limit goes down and up
+again within a few milliseconds, the kernel's speed control (`schedutil`) can
+miss it, and the CPU stays at the low speed until its load changes. The cooling
+does not do that: the sensor reports only every 250 ms.
 
 ```
-# to() { echo $1 > $P/scaling_max_freq; f=; until [ "$f" = $1 ]; do read f < $P/scaling_cur_freq; done; }
+# to() { echo $1 > $P/scaling_max_freq; f=; until [ "$f" = $1 ]; do read f < $P/scaling_cur_freq; done; sleep 0.01; }
 # work() { time sh -c 'i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done' 2>&1 | grep real; }
 # to 408000; work; to 816000; work
 # i=0; while [ $i -lt 2000 ]; do to 408000; to 816000; i=$((i+1)); done; echo "done: $i"
@@ -2006,10 +2010,20 @@ $ for n in 1 2 3 4 5 6 7 8 9 10; do b reboot; sleep 45; until b 'echo "up $(cut 
 `warnings: 0`. If no line comes for five minutes, stop with `Ctrl-C`, record
 what the serial console shows, and only then switch the board off and on.
 
-**Result:** ______________
-(sensor count: ______; at rest: ______, under load: ______; the six lines:
-______________; the two times: ______; changes of speed: ______________;
-restarts: ______)
+**Result:** PASS (2026-12-26, run by Claude Code over SSH from the PC; the image
+built from the change that added this step, installed by update into slot B).
+Sensor count 20 in 5 seconds. At rest `648000` (the same after the ten
+restarts), under load `816000`. The six lines as in the table, then the real
+temperature (39.3 °C) and `0`. The two times 8.25 s and 4.09 s. `done: 2000`
+after 94 s, `816000`; from `dmesg` only the two normal lines; no failed unit.
+Ten restarts: up 22 to 27 s, `running`, `warnings: 0` each time; the serial
+console, recorded meanwhile, shows no error.
+The first try of part 3, without the pause in `to()`, did not end: the CPU
+stayed at 408 MHz under load with the limit at 816 MHz. A limit of 648 MHz for
+one second freed it. Measured then: without the pause it stuck 16 times in 55
+pairs of changes, with it 0 times in 600. Also run, at about the pace of the
+sensor: 60 times a simulated 82 °C and 70 °C, 0.3 s apart, under load: 60 times
+`648000` and 60 times back to `816000`.
 
 ---
 
@@ -2037,7 +2051,7 @@ restarts: ______)
 | 3.18 Degraded boot: SSH refused, serial works, no failed unit | PASS; recovered by provisioning the SSD again |
 | 3.19 One log daemon; quiet Wi-Fi driver (level `0`) | PASS, image of `5a68abd`: level 0, 581 lines, 0 `RTW` (journal, `dmesg`, serial console), no second copies, neither daemon. Before it, PASS against the level-`2` Must-see, image of `3ec1bbb`: 687 lines, 84 `RTW`, no second copies, level 2, neither daemon (`70b4523`: 2445, 1492, copies, level 4, both) |
 | 3.20 Administration tools: tmux, nano, curl, rsync; no vi | PASS, image of `99ffe2c`: over SSH, from the PC (rsync) and on the serial console (`vt220`, nano) |
-| 3.21 CPU speeds at rest and under load; slows down at a simulated 82 °C and recovers; 4000 changes of speed; ten restarts | |
+| 3.21 CPU speeds at rest and under load; slows down at a simulated 82 °C and recovers; 4000 changes of speed; ten restarts | PASS, with a simulated temperature |
 
 ---
 

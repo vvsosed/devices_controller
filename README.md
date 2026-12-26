@@ -75,8 +75,8 @@ five gates); its results header and its gate summaries say what was run on
 the board and what was seen. As of 2026-12-26: gate 1 is passed (stages 0
 and 1). The runbook has entries for every step of stage 2 but 2.3
 (provisioning over the network), for every step of stage 3 but 3.2 and 3.5
-(Ethernet), the optional 3.16 and 3.21 (the CPU slows down when it is hot), and
-for every step of stage 4 (updates); some of them say what was not recorded.
+(Ethernet) and the optional 3.16, and for every step of stage 4 (updates); some
+of them say what was not recorded.
 Gates 2 and 3 are not passed yet. Of stage 5 (the clock module) 5.2 to 5.4 have
 results, 5.2 without its meter readings.
 A step without a result there is not verified, and a claim about the board in
@@ -512,8 +512,8 @@ result yet (5.5 to 5.7).
   after a panic.
 - The CPU runs at 816 MHz at most, although the H5 can go faster: that needs a
   higher CPU voltage, and how this board switches it is not confirmed. At 80 °C
-  the kernel slows the CPU down, to 408 MHz if needed (runbook 3.21, not yet
-  verified on hardware). At 100 °C it shuts the system down; that is from the
+  the kernel slows the CPU down, to 408 MHz if needed (runbook 3.21, with a
+  simulated temperature). At 100 °C it shuts the system down; that is from the
   kernel's source, no runbook step tests it.
 - Development keys and an empty root password until the device is claimed. The
   signing key is generated on the build machine (`make keys`).
