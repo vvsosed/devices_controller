@@ -1,0 +1,75 @@
+From 027448ed8e2d5bba769c9d3701bf4bec251a9f78 Mon Sep 17 00:00:00 2001
+From: Devices Controller <devnull@localhost>
+Date: Sat, 26 Dec 2026 21:20:57 +0200
+Subject: [PATCH] arm64: dts: orangepi-zero-plus: let the CPU slow down when it
+ is hot
+
+The H5's thermal zone slows down the CPU at 80 degrees, but this board has
+no table of CPU speeds, so the CPU stayed at the 816 MHz that U-Boot sets
+and there was nothing to cool with.
+
+Add a table with 408, 648 and 816 MHz. The board's CPU supply is not
+described, so the kernel changes the speed and never the voltage. The
+speeds above 816 MHz in sun50i-h5-cpu-opp.dtsi need more than the 1.1 V
+the CPU may have, so that file is not used.
+
+Upstream-Status: Inappropriate [configuration: upstream would describe the CPU supply and use sun50i-h5-cpu-opp.dtsi]
+---
+ .../sun50i-h5-orangepi-zero-plus.dts          | 41 +++++++++++++++++++
+ 1 file changed, 41 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/allwinner/sun50i-h5-orangepi-zero-plus.dts b/arch/arm64/boot/dts/allwinner/sun50i-h5-orangepi-zero-plus.dts
+index a9e68091b..d927bf9e3 100644
+--- a/arch/arm64/boot/dts/allwinner/sun50i-h5-orangepi-zero-plus.dts
++++ b/arch/arm64/boot/dts/allwinner/sun50i-h5-orangepi-zero-plus.dts
+@@ -57,6 +57,47 @@
+ 		enable-active-high;
+ 		gpio = <&pio 3 6 GPIO_ACTIVE_HIGH>; /* PD6 */
+ 	};
++
++	/*
++	 * Up to the speed U-Boot sets, and not sun50i-h5-cpu-opp.dtsi: the
++	 * CPU's supply is not described here, so its voltage stays as it is,
++	 * and the faster speeds of that file need a higher one.
++	 */
++	cpu_opp_table: opp-table-cpu {
++		compatible = "operating-points-v2";
++		opp-shared;
++
++		opp-408000000 {
++			opp-hz = /bits/ 64 <408000000>;
++			clock-latency-ns = <244144>; /* 8 32k periods */
++		};
++
++		opp-648000000 {
++			opp-hz = /bits/ 64 <648000000>;
++			clock-latency-ns = <244144>; /* 8 32k periods */
++		};
++
++		opp-816000000 {
++			opp-hz = /bits/ 64 <816000000>;
++			clock-latency-ns = <244144>; /* 8 32k periods */
++		};
++	};
++};
++
++&cpu0 {
++	operating-points-v2 = <&cpu_opp_table>;
++};
++
++&cpu1 {
++	operating-points-v2 = <&cpu_opp_table>;
++};
++
++&cpu2 {
++	operating-points-v2 = <&cpu_opp_table>;
++};
++
++&cpu3 {
++	operating-points-v2 = <&cpu_opp_table>;
+ };
+ 
+ &ehci0 {
+-- 
+2.56.1
+
