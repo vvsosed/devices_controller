@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 Base firmware (Yocto Wrynose) for an Orange Pi Zero Plus on the NAS expansion
 board: U-Boot in SPI flash, A/B SquashFS slots and a data partition on a USB
 SSD, SWUpdate. `README.md` is the owner's guide; this file is for whoever
@@ -10,9 +12,23 @@ changes the repository.
 ```sh
 make test     # shell tests, Python unit tests, layer lint (no board, no Docker)
 make dump     # fetch and parse the layers, print the configuration
+make keys     # development signing key pair, once; does nothing if it exists
 make build    # keys + make test + full build (hours the first time)
+make shell    # interactive build shell in the container, bitbake available
 make clean    # rm -rf build; keeps downloads/ and sstate-cache/
 ```
+
+One test, or one group:
+
+```sh
+sh meta-devices-controller/recipes-core/devctl-storage/tests/test-devctl-slot.sh
+(cd meta-devices-controller/lib && python3 -B -m unittest -k render devctl.tests.test_wificreds)
+sh scripts/lint-layer.sh
+```
+
+Run a shell test in the foreground: some send signals that a background job
+ignores, and then fail. `make test` resets the signals itself
+(`env --default-signal sh <test>`).
 
 `KAS` form, to run any command in the build container (write it out in full;
 zsh does not split a `$KAS` variable):
@@ -21,9 +37,109 @@ zsh does not split a `$KAS` variable):
 DL_DIR=$PWD/downloads SSTATE_DIR=$PWD/sstate-cache ./scripts/kas-container shell kas/devices-controller.yml -c '<command>'
 ```
 
+Useful commands: `bitbake devices-controller-image devices-controller-update`
+(the two targets of `make build`), and, after a change to a kernel
+configuration line, `bitbake -c devctl_config_assert linux-mainline` (the same
+task exists for `u-boot` and `swupdate`), which stops before the compile. It
+checks only the lines listed in `DEVCTL_REQUIRED_CONFIG`. Kconfig silently drops
+a setting whose dependencies are not met, so a line added to `devctl.cfg`,
+`devctl-uboot.cfg` or SWUpdate's `defconfig` goes into that list too.
+
 Without the two variables the downloads and the cache land inside `build/` and
 `make clean` deletes them. Deployed files land in
 `build/tmp/deploy/images/orange-pi-zero-plus/`.
+
+## Architecture
+
+The layer adds little code of its own: shell scripts that run on the board,
+`.bbappend`s on upstream recipes, and checks that stop the build. What takes
+several files to see is how a boot and an update pass from one to the next.
+
+**Boot.** U-Boot (SPI flash; its logic is hush script in `devctl-uboot.env`)
+finds the USB disk that has a partition `rootfs_a`, loads `/boot/fitImage` from
+the SquashFS of the slot `devctl_slot` names, and passes the root by PARTUUID
+and `devctl.slot=`. The kernel starts our pre-init (`files/devctl-preinit.sh.in`)
+as `/sbin/init`: `devctl-slot` finds the partition `data` on the boot disk,
+`data-prepare` formats it only if it is blank and mounts it on `/data`, then the
+`/etc` overlay goes on top and the real init, systemd, starts.
+
+**Degraded boot.** If any of that fails the boot goes on without `/data`.
+Everything relies on one rule: `/data` is a mount point if and only if
+persistent storage works. Units that need it have
+`ConditionPathIsMountPoint=/data`; Dropbear is one of them, so SSH is off and
+the serial console is the way in.
+
+**Update.** `devctl-update` checks the state, links `/run/devctl-update/target`
+to the partition of the slot that is not running, and runs `swupdate` with the
+selection `stable,slot-a` or `stable,slot-b`. `sw-description` writes the image
+to that link and sets `devctl_slot`, `upgrade_available=1`, `bootcount=0`. U-Boot
+now counts every start. `confirm-boot` ends the trial once the system is up and
+`/data` is mounted; otherwise U-Boot goes back to the other slot after
+`bootlimit` starts. A degraded boot on trial restarts itself, so that U-Boot
+gets there without anyone present.
+
+**Values shared between files.** Few checks keep these in step, and a stale one
+can stop the board from starting. Change every place, and `git grep` the value
+first: README, runbook and tests repeat them too, and this list is not complete.
+
+A consistent repository is still not enough, because the parts of a board change
+at different times: U-Boot and its environment only when the owner reflashes and
+resets it, the partition table only at provisioning, the slot image with an
+update, and that update is installed by the *old* image's `devctl-update`. So a
+change must work against the old counterpart on a board that gets it as an
+update file, or README and runbook need a reflash or provisioning step.
+
+- Every line of `devctl.cfg`, `devctl-uboot.cfg` and SWUpdate's `defconfig`:
+  repeated in `DEVCTL_REQUIRED_CONFIG` of the matching `.bbappend`.
+- `devctl_slot`, `upgrade_available`, `bootcount`: `devctl-uboot.env`,
+  `sw-description`, `devctl-update`, `confirm-boot`,
+  `devctl-image-checks.bbclass`. `bootlimit`: `devctl-uboot.env`, `confirm-boot`.
+- `devctl.slot=` on the kernel command line: `devctl_try` in `devctl-uboot.env`,
+  `devctl-slot`.
+- The flash layout. Environment offsets and sizes: `devctl-uboot.cfg`,
+  `DEVCTL_REQUIRED_CONFIG` in `u-boot_%.bbappend`, `fw_env.config`. The end of the
+  U-Boot area, which is where the environment starts: `DEVCTL_UBOOT_MAX_SIZE` in
+  `u-boot_%.bbappend` (decimal) and the limit in `devctl_flash_uboot` in
+  `devctl-uboot.env` (hexadecimal). If only the offsets move, no check fails,
+  and a large U-Boot overwrites its environment.
+- The GPT names `rootfs_a`, `rootfs_b`, `data`: several commands in
+  `devctl-uboot.env` (`devctl_gpt`, `devctl_find_disk`,
+  `devctl_try_part_of_slot`, `devctl_prov_write`), `devctl-preinit.sh.in`, and
+  `devctl-update`, which builds the name as `rootfs_$other_lower`.
+- `/run/devctl-update/target` and the selections `stable,slot-a` and
+  `stable,slot-b`: `sw-description`, and `devctl-update` (the path as
+  `DEVCTL_RUN_DIR` plus `target`).
+- The kernel size limit of `bootm`: `CONFIG_SYS_BOOTM_LEN` in
+  `u-boot_%.bbappend`, `DEVCTL_KERNEL_BOOTM_LEN` in `linux-mainline_%.bbappend`.
+
+**`/etc` and `/root` outlive an update.** Their overlays are on `/data`, shared by
+both slots: a file changed on the board hides the same file of a newer image.
+"The new default does not show up" is usually this.
+
+**Checks that stop the build**, the main ones:
+
+- `devctl-config-assert.bbclass`: exact `.config` lines, listed in
+  `DEVCTL_REQUIRED_CONFIG` (kernel, U-Boot, SWUpdate). It cannot say that an
+  option is off; for SWUpdate `DEVCTL_EXCLUDED_CONFIG` does;
+- `devctl_dtb_assert`, `devctl_size_assert` in the kernel and U-Boot
+  `.bbappend`s;
+- `devctl-image-checks.bbclass`: the finished root file system. Add a function
+  `devctl_check_<what>` and call it from `devctl_image_checks`, after reading the
+  class's header: reach files only through `devctl_image_path` (the image has
+  absolute links that would lead to the build host), report with
+  `devctl_check_failed`, and mind that BitBake runs shell functions with `set -e`;
+- `devctl_swu_check` in `devices-controller-update.bb`: members and signature of
+  the update file.
+
+**Traps in the code:**
+
+- Shell functions in recipes and classes go through BitBake's parser, which
+  does not handle `$((...))`: use `expr`.
+- `devctl-preinit.sh.in` is a Python `str.format` template (a literal brace is
+  doubled) and runs as PID 1: no `set -e`, no `set -u`, no `exit`, every path
+  ends at the `exec`.
+- Host tests run under the host's `sh`: bash on some machines, dash in CI. The
+  board has BusyBox ash, whose tools have fewer options than GNU's.
 
 ## Standing rules
 
@@ -70,6 +186,12 @@ Without the two variables the downloads and the cache land inside `build/` and
   and `wifi-credentials.env` are git-ignored. Never open, print, copy or quote
   a `wifi-credentials.env` (use the `.example`) or the body of a private key,
   and never create a `wifi-credentials.env`.
+- Build in the owner's checkout, not in a fresh clone or a git worktree. Those have
+  no signing key and no Wi-Fi credentials: `make build` there makes a new key, and
+  boards refuse its update files.
+- Never publish a built image, an update file, `build/` or `sstate-cache/`
+  (a GitHub release or a CI artifact, for example): they hold the Wi-Fi
+  passphrase in clear.
 - No personal data in files: no personal names, e-mail addresses, host names
   or home-directory paths.
 - Never use `git clean`; never delete `downloads/` or `sstate-cache/`.
@@ -82,8 +204,10 @@ built and which checks passed. The runbook's result fields are for the owner.
 
 ## Where things are
 
-- Spec (the reason behind a requirement): `docs/superpowers/specs/2026-12-13-base-firmware-design.md`
-- Plan: `docs/superpowers/plans/2026-12-13-base-firmware.md`
+- Specs (the reason behind a requirement): `docs/superpowers/specs/`, the base
+  firmware in `2026-12-13-base-firmware-design.md`, the clock module (TinyRTC)
+  in `2026-12-25-tinyrtc-clock-design.md`
+- Plans: `docs/superpowers/plans/`, same names without `-design`
 - Hardware acceptance runbook: `docs/superpowers/runbooks/2026-12-13-base-firmware-acceptance.md`
   (the single source for the commands the owner types)
 
