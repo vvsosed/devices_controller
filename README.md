@@ -73,9 +73,10 @@ the board and what was seen. As of 2026-12-19: gate 1 is passed (stages 0
 and 1). The runbook has entries for every step of stage 2 but 2.3
 (provisioning over the network), for every step of stage 3 but 3.2 and 3.5
 (Ethernet) and the optional 3.16, and for 4.1 to 4.3; some of them say what
-was not recorded. Gates 2, 3 and 4 are not passed yet. Stage 5 (the clock
-module) has not been run. A step without a result there is not verified, and
-a claim about the board in any other document needs a runbook result.
+was not recorded. Gates 2, 3 and 4 are not passed yet. Of stage 5 (the clock
+module) 5.2 to 5.4 have results (2026-12-26), 5.2 without its meter readings.
+A step without a result there is not verified, and a claim about the board in
+any other document needs a runbook result.
 
 ## Prerequisites
 
@@ -462,8 +463,11 @@ confirmed with or without it.
 The module's EEPROM is not used: at 5 V it needs a higher signal level than
 the board's 3.3 V.
 
-The build checks the driver, the device tree and the report. Nothing about the
-module has been verified on hardware yet: that is runbook stage 5.
+The build checks the driver, the device tree and the report. On the board, the
+first start found the module, NTP set it, and after about two hours without
+power the board had the right time with no network (runbook 5.2 to 5.4,
+2026-12-26). The drift, and starts without the module or its cell, have no
+result yet (5.5 to 5.7).
 
 ## Recovery
 

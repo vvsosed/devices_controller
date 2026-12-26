@@ -12,7 +12,9 @@ and 3.12, and 4.1 to 4.3 on 2026-12-19; 4.14, before 4.4, and part 1 of 4.4
 on 2026-12-21; part 2 of 4.4 reported on 2026-12-23; 4.5 to 4.11, 4.13
 and then 4.12 on 2026-12-23, run by Claude Code over SSH from the PC (for
 4.8 to 4.13 it also read the serial console, and typed 4.12's recovery on
-it; the power cut of 4.10 and the U-Boot prompts of 4.11 by the owner).
+it; the power cut of 4.10 and the U-Boot prompts of 4.11 by the owner);
+5.2 (without its meter readings), 5.3 and 5.4 on 2026-12-26, read by Claude
+Code over SSH and, for 5.4, on the serial console.
 Their results below are taken from the console output of those runs.
 Nothing else in this runbook has been run on the board yet. "Must see" says
 what the design expects; "Result" is for what you actually saw.
@@ -3220,10 +3222,10 @@ on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
 
 ## Stage 5: the clock module
 
-This stage has not been run. It connects a TinyRTC module (DS1307, with a
-CR2032 cell) to I2C0 on the 26-pin header, and checks that the board has the
-right time without a network. It needs a board that starts from the SSD and
-takes updates (4.2 and 4.4), and a build made at or after the commit
+This stage connects a TinyRTC module (DS1307, with a CR2032 cell) to I2C0 on
+the 26-pin header, and checks that the board has the right time without a
+network. It needs a board that starts from the SSD and takes updates (4.2 and
+4.4), and a build made at or after the commit
 `devctl-clock: the boot log says whether the clock module set the time`.
 
 You need a soldering iron, a multimeter, two 4.7 kΩ resistors, wires for the
@@ -3341,9 +3343,19 @@ time ...` or `the clock module gives 2000-01-01...` is right; `no clock module
 found` is not. No failed unit. `devctl_slot` is the new slot and
 `upgrade_available=0`: the update was confirmed.
 
-**Result:** ______________
-(BAT to GND, board off: ______ V; pin 3: ______ V, pin 5: ______ V; names:
-______________, the report: ______________)
+**Result:** the software part PASS, the meter readings not reported yet
+(2026-12-26, the image of `a04085b`; wired, installed and restarted by the
+owner; read by Claude Code over SSH from the PC). Slot A held exactly the
+image built on the PC (the same checksum). `rtc-ds1307 0-0068`, then
+`sun6i-rtc 1f00000.rtc`. The report, from the first start after the update:
+`the clock module has lost its time (cell empty or removed, or never set): the
+time is not known until NTP answers`, right for a module that was never set.
+`0 loaded units listed`; `A`, `0`, and
+`confirm-boot: slot A confirmed: upgrade_available=0, bootcount=0`. The kernel
+log has one line about the module besides its registration,
+`hctosys: unable to read the hardware clock` (the same lost time), and no I2C
+error.
+(BAT to GND, board off: ______ V; pin 3: ______ V, pin 5: ______ V)
 
 ### 5.3 NTP sets the module
 
@@ -3358,7 +3370,13 @@ module about every 11 minutes. Then:
 **Must see.** The same date and time from both, to a second or two. (The
 module holds UTC.)
 
-**Result:** ______________
+**Result:** PASS (2026-12-26, the image of `a04085b`; run by Claude Code over
+SSH from the PC). `System clock synchronized: yes`; 15 minutes after NTP had
+set the system time, `12:44:41` from the system and `12:44:42` from the module,
+the same date. Compared by the moment each one's second starts, the module was
+0.8 s ahead of the system time, which was within 10 ms of the PC's. At the
+start of 5.2, where the module had lost its time, it had the right time
+1 minute after NTP and was 0.9 s ahead.
 
 ### 5.4 The right time without a network
 
@@ -3376,8 +3394,16 @@ board on and log in on the serial console (there is no network for SSH):
 (`date -u` there). `System clock synchronized: no`. The report says `the clock
 module set the system time: <date>`, with the time of this start.
 
-**Result:** ______________
-(time off: ______ minutes, difference: ______ s)
+**Result:** PASS (2026-12-26, the image of `a04085b`; power and network by the
+owner, the serial console read and the commands typed by Claude Code from the
+PC). Time off: about 114 minutes (the owner's note of the switch-off).
+Ethernet and Wi-Fi without a carrier (`networkctl`), `System clock
+synchronized: no`, no time server contacted. `date -u` right, 0.55 s ahead of
+the PC, which had NTP. The report: `the clock module set the system time:
+2026-12-26T15:07:55Z`, the time of this start; the kernel log:
+`setting system clock to 2026-12-26T15:07:49 UTC`. The module itself was 0.77 s
+ahead of the PC. The H5's own clock (`rtc1`) had lost its time, as it must
+without a battery. No failed unit.
 
 ### 5.5 The drift
 
@@ -3428,9 +3454,9 @@ right time again.
 | Step | Result |
 |---|---|
 | 5.1 R6 bridged; header alone: no shorts, pin 1 3.3 V, pin 4 5 V, pins 3 and 5 not above 3.3 V; module alone: no 5 V on SDA or SCL, no voltage at the cell holder | |
-| 5.2 BAT 2.8 to 3.5 V; pins 3 and 5 about 3.3 V; first start: the module is `rtc0`, one line in the report, no failed unit, the update confirmed | |
-| 5.3 NTP sets the module | |
-| 5.4 The right time without a network; the report says the module set it | |
+| 5.2 BAT 2.8 to 3.5 V; pins 3 and 5 about 3.3 V; first start: the module is `rtc0`, one line in the report, no failed unit, the update confirmed | First start PASS: `rtc0`, `has lost its time` (never set before), no failed unit, A confirmed; run by Claude Code over SSH; the meter readings not reported yet |
+| 5.3 NTP sets the module | PASS: the same date and time 15 minutes after NTP, the module 0.8 s ahead; run by Claude Code over SSH |
+| 5.4 The right time without a network; the report says the module set it | PASS: off for about 114 minutes, no network, 0.55 s ahead of the PC, set by the module; power by the owner, serial console read by Claude Code from the PC |
 | 5.5 Drift (seconds per day) | |
 | 5.6 Without the module: the board starts, `no clock module found`, no failed unit | |
 | 5.7 Cell removed: the report says the time was lost; right again after NTP | |
