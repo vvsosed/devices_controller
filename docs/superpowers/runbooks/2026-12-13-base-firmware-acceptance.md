@@ -2044,11 +2044,10 @@ would count in a trial. Over SSH.
 
 **Must see.** The partition of `/data` (ext4) at `/var/volatile/log/journal`. A
 line `System Journal (/var/log/journal/...) is ..., max 500M, ...`. One directory
-with a long name. `0`. No failed unit. New in the log are up to three warnings
-`Cannot set file attributes for '/var/log/journal...`: systemd wants to switch
-off something that ext4 does not have. They are harmless.
+with a long name. `0`. No failed unit.
 
-**2. A normal restart.**
+**2. A normal restart.** With the serial console open: only there can you see
+whether the log's directory is unmounted.
 
 ```
 # logger -t devctl-test "one, before a normal restart"; reboot
@@ -2060,12 +2059,13 @@ and after it:
 # journalctl --list-boots --no-pager
 # journalctl -b -1 -t devctl-test --no-pager
 # journalctl -b -1 -n 3 --no-pager
-# dmesg | grep -i ext4
 ```
 
-**Must see.** At least two starts. The line `one`. The last lines of the start
-before, from its shutdown. `mounted filesystem` and no `recovery complete`: the
-log did not keep `/data` from being unmounted.
+**Must see.** On the serial console, while the board shuts down,
+`Unmounted Journal on the persistent partition.` and no `Failed unmounting` for
+it. (After the start nothing tells: the pre-init repairs `/data` before the kernel
+mounts it.) Then at least two starts, the line `one`, and the last lines of the
+start before, from its shutdown.
 
 **3. A sudden restart.** The last command resets the board at once, as a crash
 would; the SSH session hangs (leave it with `Enter`, `~`, `.`).
@@ -2079,7 +2079,7 @@ and after it:
 
 ```
 # journalctl -b -1 -t devctl-test --no-pager
-# systemctl is-system-running; systemctl --failed --no-legend
+# systemctl is-system-running --wait; systemctl --failed --no-legend
 ```
 
 **Must see.** The line `two`. The line `three` may be missing: the log is written
@@ -2093,10 +2093,10 @@ in `/run` changes the mount unit until it is deleted or the board restarts. In
 one session:
 
 ```
-# U=var-volatile-log-journal.mount; F=systemd-journal-flush.service; T=/run/systemd/system/$U.d/test.conf
+# U=var-volatile-log-journal.mount; F=systemd-journal-flush.service; T=/run/systemd/system/$U.d/test.conf; R=$(date +%s)
 # mkdir -p ${T%/*}
 # n() { journalctl -q -D $1/log/journal -t devctl-test -o cat --no-pager 2>/dev/null | grep -c "$2"; }
-# again() { systemctl stop $F $U; rmdir /var/volatile/log/journal 2>/dev/null; systemctl daemon-reload; systemctl start $F; logger -t devctl-test $1; sleep 1; echo "$1: flush $(systemctl is-active $F), mount $(systemctl is-active $U); in /run $(n /run $1), /var/volatile $(n /var/volatile $1), /data $(n /data $1)"; }
+# again() { systemctl stop $F $U; rmdir /var/volatile/log/journal 2>/dev/null; systemctl daemon-reload; systemctl start $F; logger -t devctl-test $1-$R; sleep 1; echo "$1: flush $(systemctl is-active $F), mount $(systemctl is-active $U); in /run $(n /run $1-$R), /var/volatile $(n /var/volatile $1-$R), /data $(n /data $1-$R)"; }
 # printf '[Unit]\nConditionPathIsMountPoint=/no-such\n' > $T; again no-data
 # printf '[Mount]\nWhat=/proc/no-such\n' > $T; again failed-mount
 # rm $T; again normal
@@ -2148,7 +2148,7 @@ moved to the SSD.
 | 3.19 One log daemon; quiet Wi-Fi driver (level `0`) | PASS, image of `5a68abd`: level 0, 581 lines, 0 `RTW` (journal, `dmesg`, serial console), no second copies, neither daemon. Before it, PASS against the level-`2` Must-see, image of `3ec1bbb`: 687 lines, 84 `RTW`, no second copies, level 2, neither daemon (`70b4523`: 2445, 1492, copies, level 4, both) |
 | 3.20 Administration tools: tmux, nano, curl, rsync; no vi | PASS, image of `99ffe2c`: over SSH, from the PC (rsync) and on the serial console (`vt220`, nano) |
 | 3.21 CPU speeds at rest and under load; slows down at a simulated 82 °C and recovers; 4000 changes of speed; ten restarts | PASS, with a simulated temperature |
-| 3.22 The log is on the SSD and survives a normal and a sudden restart; without `/data`, or with a failed mount, it stays in RAM | |
+| 3.22 The log is on the SSD and survives a normal and a sudden restart; without `/data`, or with a failed mount (both simulated), it stays in RAM | |
 
 ---
 

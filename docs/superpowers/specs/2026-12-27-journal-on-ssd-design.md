@@ -41,7 +41,7 @@ the RAM or `/data`.
 | A unit skipped by its condition does not fail the units that require it | systemd 259.5 source; `/root` overlay, runbook 3.18 |
 | When the board shuts down, the flush service gives the files back, so that `/data` can be unmounted | systemd 259.5 source (`--smart-relinquish-var`) |
 | `/etc/machine-id` is in the `/etc` overlay, so the directory name in the journal stays the same over restarts and updates | read on the board, 2026-12-27 |
-| journald leaves 15% of the file system free by default, 4 GB at most, on top of the limit | `journald.conf(5)` |
+| journald leaves 5% of the file system free by default, 4 GB at most, on top of the limit (its manual says 15%) | systemd 259.5 source (`journal_default_metrics`) |
 
 ## 4. Approaches
 
@@ -87,6 +87,4 @@ in the other slot ignores the directory and logs in RAM.
   the program that writes them stops too. The serial console shows them.
 - **Before the move**, about 15 seconds after the kernel starts: a crash there
   leaves nothing. U-Boot's messages are never in the log.
-- **Two more warnings at every start.** systemd wants to turn off copy-on-write
-  for the log's directories, which ext4 does not have: `Cannot set file attributes
-  for '/var/log/journal'...`. They are harmless.
+- **A real power cut** can also lose what is still in the SSD's own cache.

@@ -240,19 +240,32 @@ devctl_check_journal_on_data() {
 		devctl_check_failed "systemd-journal-flush.service does not run at startup: the journal would stay in RAM"
 	fi
 
+	# journald looks in /var/log/journal: that has to be the mount point.
+	log=$(devctl_image_path /var/log)
+	if [ "$log" != "${IMAGE_ROOTFS}/var/volatile/log" ]; then
+		devctl_check_failed "/var/log is not /var/volatile/log, where the journal is mounted: the journal would stay in RAM"
+	fi
+
 	# Another file that sets one of the three could win over ours.
-	files=""
 	for dir in ${systemd_unitdir} ${sysconfdir}/systemd; do
-		files="$files $(devctl_image_path $dir/journald.conf)"
-		for conf in $(devctl_image_path $dir/journald.conf.d)/*.conf; do
-			files="$files $(devctl_image_path $dir/journald.conf.d/$(basename "$conf"))"
+		devctl_check_journald_settings $dir/journald.conf
+		for conf in "$(devctl_image_path $dir/journald.conf.d)"/*.conf; do
+			devctl_check_journald_settings "$dir/journald.conf.d/$(basename "$conf")"
 		done
 	done
+}
+
+# devctl_check_journald_settings <file in the image>: if the file exists, it sets
+# nothing that devctl_check_journal_on_data requires to another value.
+devctl_check_journald_settings() {
+	file=$(devctl_image_path "$1")
+	if [ ! -f "$file" ]; then
+		return 0
+	fi
 	for setting in Storage=auto SystemMaxUse=500M SyncIntervalSec=1min; do
-		name=${setting%%=*}
-		other=$(grep -IHE "^[[:space:]]*$name[[:space:]]*=" $files 2>/dev/null | grep -v ":$setting\$" || true)
+		other=$(grep -E "^[[:space:]]*${setting%%=*}[[:space:]]*=" "$file" | grep -Fvx "$setting" | tr '\n' ';' || true)
 		if [ -n "$other" ]; then
-			devctl_check_failed "$name= is not ${setting#*=} in: $(echo "$other" | sed "s#${IMAGE_ROOTFS}##" | tr '\n' ';')"
+			devctl_check_failed "$1 has $other instead of $setting"
 		fi
 	done
 }

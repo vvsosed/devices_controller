@@ -114,8 +114,8 @@ update file, or README and runbook need a reflash or provisioning step.
 - The journal's place and settings (`recipes-core/devctl-journal/files/`): the mount
   unit, whose file name is its mount point, the drop-in for
   `systemd-journal-flush.service`, `devctl_check_journal_on_data`, README, runbook
-  3.22. Without the drop-in a failed mount puts the journal into the RAM disk with
-  the SSD's limit.
+  3.22. The drop-in does two things: it brings the mount in (the unit is not enabled),
+  and it keeps the journal out of the RAM disk when the mount fails.
 - The CPU's speeds (408, 648, 816 MHz): kernel patch 0003,
   `DEVCTL_KERNEL_CPU_SPEEDS` in `linux-mainline_%.bbappend`, README, runbook
   3.21. Nothing sets the CPU's voltage, so no speed above 816 MHz before the

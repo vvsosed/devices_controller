@@ -516,8 +516,8 @@ journalctl -b -1 -u wpa_supplicant@wlan0
 journalctl -b -1 > /tmp/log.txt     # as text
 ```
 
-Without `-b` it shows every start it has. It keeps at most 500 MB and leaves 15% of
-`/data` free; the oldest files are deleted first. In a degraded boot the log is in
+Without `-b` it shows every start it has. It keeps at most 500 MB and leaves 5% of
+`/data` free (4 GB at most); the oldest files are deleted first. In a degraded boot the log is in
 RAM, as `/data` is not there. The settings are in
 `recipes-core/devctl-journal/files/`.
 
