@@ -58,13 +58,14 @@ hardware".
   mount point; the U-Boot environment tools have their flash layout and the
   default environment; the Wi-Fi driver is built, set to load and set to print
   nothing, level 0 (the level kmod will pass to it, with modprobe.d read as
-  kmod reads it); journald is the only log daemon; Dropbear is configured as
-  an unclaimed device; the SquashFS is gzip-compressed; tmux, curl, rsync and
-  nano are installed, nano is the editor of login shells and BusyBox has no
-  vi, tmux has a UTF-8 locale, the terminal database has the serial console's,
-  a PC terminal's and tmux's entries, a login shell on a terminal the database
-  lacks gets `xterm-256color`, and curl has its CA bundle; the clock module's
-  report is installed and enabled;
+  kmod reads it); journald is the only log daemon, and its log goes to `/data`,
+  500 MB at most; Dropbear is configured as an unclaimed device; the SquashFS
+  is gzip-compressed; tmux, curl, rsync and nano are installed, nano is the
+  editor of login shells and BusyBox has no vi, tmux has a UTF-8 locale, the
+  terminal database has the serial console's, a PC terminal's and tmux's
+  entries, a login shell on a terminal the database lacks gets
+  `xterm-256color`, and curl has its CA bundle; the clock module's report is
+  installed and enabled;
 - the Wi-Fi credentials file (see below) is validated, and the placeholder
   network an image without it carries is turned off;
 - the update file is signed.
@@ -72,11 +73,12 @@ hardware".
 **Verified on the board: what the runbook records.** A successful build
 proves nothing about the board. The owner runs the runbook (stages 0 to 5,
 five gates); its results header and its gate summaries say what was run on
-the board and what was seen. As of 2026-12-26: gate 1 is passed (stages 0
+the board and what was seen. As of 2026-12-27: gate 1 is passed (stages 0
 and 1). The runbook has entries for every step of stage 2 but 2.3
 (provisioning over the network), for every step of stage 3 but 3.2 and 3.5
-(Ethernet) and the optional 3.16, and for every step of stage 4 (updates); some
-of them say what was not recorded.
+(Ethernet) and the optional 3.16, and for every step of stage 4 (updates); some of
+them say what was not recorded, and 3.22 (the log on the SSD) still lacks its last
+part, the log after an update.
 Gates 2 and 3 are not passed yet. Of stage 5 (the clock module) 5.2 to 5.4 have
 results, 5.2 without its meter readings.
 A step without a result there is not verified, and a claim about the board in
@@ -189,11 +191,11 @@ boundary.
 Partitions are found by GPT name or partition UUID, never by device node. On
 the SSD, `/data` holds the upper layers of the writable `/etc` and `/root`
 overlays, the SSH host keys and the claimed key, the hostname, and the
-update files you copy to the board. `/var/log` is in RAM. The environment
-variables U-Boot keeps in flash are `devctl_slot` (`A` or `B`),
-`upgrade_available`, `bootcount` and `bootlimit` (3). A normal boot writes
-nothing to the flash (runbook 4.1: PASS, the flash's checksum the same after
-three boots).
+update files you copy to the board. The log is there too (see "Reading the
+log"); the rest of `/var/log` is in RAM. The environment variables U-Boot keeps
+in flash are `devctl_slot` (`A` or `B`), `upgrade_available`, `bootcount` and
+`bootlimit` (3). A normal boot writes nothing to the flash (runbook 4.1: PASS, the
+flash's checksum the same after three boots).
 
 ## Flashing U-Boot
 
@@ -501,6 +503,26 @@ result yet (5.5 to 5.7).
   selected cannot be loaded, it tries the other one; if neither can, it stops
   at the prompt.
 
+### Reading the log
+
+The log is systemd's journal, in binary files under `/data/log/journal`, shared by
+both slots. It survives a normal and a sudden restart (runbook 3.22), of a sudden one
+without about the last minute. It is meant to survive an update too (not yet
+verified on hardware). `journalctl` reads it:
+
+```sh
+journalctl --list-boots             # the starts the log still has
+journalctl -b                       # this start
+journalctl -b -1 -e                 # the end of the start before
+journalctl -b -1 -u wpa_supplicant@wlan0
+journalctl -b -1 > /tmp/log.txt     # as text
+```
+
+Without `-b` it shows every start it has. It keeps at most 500 MB and leaves 5% of
+`/data` free (4 GB at most); the oldest files are deleted first. In a degraded boot
+the log is in RAM, as `/data` is not there. The settings are in
+`recipes-core/devctl-journal/files/`.
+
 ## Known limits
 
 - U-Boot assumes one provisioned disk. A second USB drive is meant not to
@@ -522,6 +544,10 @@ result yet (5.5 to 5.7).
   console. While looking for a Wi-Fi fault, as root:
   `echo 4 > /sys/module/8189fs/parameters/rtw_drv_log_level`, then `dmesg`;
   the level holds until the next start.
+- The log on the SSD lacks what the kernel says when it crashes, because the
+  program that writes the log stops with it: the serial console shows that. It
+  also lacks a crash in about the first 15 seconds of a start, and a power cut
+  can cost it the last minute.
 - `/etc` changes live in one overlay on `/data`, shared by both slots. A file
   changed on the device shadows the same file of a newer image.
 - SWUpdate does not ask the disk to flush its cache before it switches the

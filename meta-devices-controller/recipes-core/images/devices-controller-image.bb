@@ -40,6 +40,10 @@ IMAGE_INSTALL += "linux-yocto-fitimage kernel-modules u-boot-env libubootenv-bin
 # the regulatory database that the cfg80211 module loads from /lib/firmware.
 IMAGE_INSTALL += "kernel-module-8189fs wireless-regdb-static"
 
+# Log: the journal on /data, so that it survives a restart
+# (recipes-core/devctl-journal).
+IMAGE_INSTALL += "devctl-journal"
+
 # SSH: Dropbear (host key in the /etc overlay, off in a degraded boot) and the
 # claim of the device by its owner on the first SSH login.
 IMAGE_INSTALL += "dropbear devctl-ssh-bootstrap"

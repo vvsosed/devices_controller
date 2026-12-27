@@ -111,6 +111,11 @@ update file, or README and runbook need a reflash or provisioning step.
   `DEVCTL_RUN_DIR` plus `target`).
 - The kernel size limit of `bootm`: `CONFIG_SYS_BOOTM_LEN` in
   `u-boot_%.bbappend`, `DEVCTL_KERNEL_BOOTM_LEN` in `linux-mainline_%.bbappend`.
+- The journal's place and settings (`recipes-core/devctl-journal/files/`): the mount
+  unit, whose file name is its mount point, the drop-in for
+  `systemd-journal-flush.service`, `devctl_check_journal_on_data`, README, runbook
+  3.22. The drop-in does two things: it brings the mount in (the unit is not enabled),
+  and it keeps the journal out of the RAM disk when the mount fails.
 - The CPU's speeds (408, 648, 816 MHz): kernel patch 0003,
   `DEVCTL_KERNEL_CPU_SPEEDS` in `linux-mainline_%.bbappend`, README, runbook
   3.21. Nothing sets the CPU's voltage, so no speed above 816 MHz before the
@@ -122,7 +127,9 @@ update file, or README and runbook need a reflash or provisioning step.
 
 **`/etc` and `/root` outlive an update.** Their overlays are on `/data`, shared by
 both slots: a file changed on the board hides the same file of a newer image.
-"The new default does not show up" is usually this.
+"The new default does not show up" is usually this. The journal is on `/data` too
+(`/data/log/journal`): `journalctl` without `-b` also shows the starts of the
+other slot and of older images.
 
 **Checks that stop the build**, the main ones:
 
@@ -217,7 +224,8 @@ built and which checks passed. The runbook's result fields are for the owner.
 - Specs (the reason behind a requirement): `docs/superpowers/specs/`, the base
   firmware in `2026-12-13-base-firmware-design.md`, the clock module (TinyRTC)
   in `2026-12-25-tinyrtc-clock-design.md`, the CPU slowing down when hot in
-  `2026-12-26-cpu-thermal-throttling-design.md`
+  `2026-12-26-cpu-thermal-throttling-design.md`, the log on the SSD in
+  `2026-12-27-journal-on-ssd-design.md`
 - Plans: `docs/superpowers/plans/`, same names without `-design`
 - Hardware acceptance runbook: `docs/superpowers/runbooks/2026-12-13-base-firmware-acceptance.md`
   (the single source for the commands the owner types)

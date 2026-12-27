@@ -1,0 +1,17 @@
+# The journal's directory on the SSD, in the place where journald looks for it.
+# /var/log is a link to /var/volatile/log, and systemd refuses a mount point
+# with a link in its path, so the unit has the real one. systemd makes both
+# directories when it mounts (src/core/mount.c, mount_enter_mounting).
+#
+# The pre-init mounts /data only when persistent storage works. In a degraded
+# boot this unit is skipped, which is not a failure: there is then no
+# /var/log/journal, and the journal stays in RAM.
+[Unit]
+Description=Journal on the persistent partition
+ConditionPathIsMountPoint=/data
+
+[Mount]
+What=/data/log/journal
+Where=/var/volatile/log/journal
+Type=none
+Options=bind
