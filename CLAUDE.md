@@ -111,6 +111,14 @@ update file, or README and runbook need a reflash or provisioning step.
   `DEVCTL_RUN_DIR` plus `target`).
 - The kernel size limit of `bootm`: `CONFIG_SYS_BOOTM_LEN` in
   `u-boot_%.bbappend`, `DEVCTL_KERNEL_BOOTM_LEN` in `linux-mainline_%.bbappend`.
+- The CPU's speeds (408, 648, 816 MHz): kernel patch 0003,
+  `DEVCTL_KERNEL_CPU_SPEEDS` in `linux-mainline_%.bbappend`, README, runbook
+  3.21. Nothing sets the CPU's voltage, so no speed above 816 MHz before the
+  device tree describes the supply (the throttling design, sections 3 and 4).
+- The CPU's temperature limits (80 °C, over again below 78 °C; shutdown at
+  100 °C) come from the kernel's own H5 file. `do_devctl_cpu_speed_assert` in
+  `linux-mainline_%.bbappend`, README and the simulated temperatures of runbook
+  3.21 repeat them: a kernel update that changes them stops the build.
 
 **`/etc` and `/root` outlive an update.** Their overlays are on `/data`, shared by
 both slots: a file changed on the board hides the same file of a newer image.
@@ -123,6 +131,8 @@ both slots: a file changed on the board hides the same file of a newer image.
   option is off; for SWUpdate `DEVCTL_EXCLUDED_CONFIG` does;
 - `devctl_dtb_assert`, `devctl_size_assert` in the kernel and U-Boot
   `.bbappend`s;
+- `devctl_cpu_speed_assert` in the kernel's: the CPU's speeds, no CPU supply, and
+  the link from the 80 °C limit to the CPU;
 - `devctl-image-checks.bbclass`: the finished root file system. Add a function
   `devctl_check_<what>` and call it from `devctl_image_checks`, after reading the
   class's header: reach files only through `devctl_image_path` (the image has
