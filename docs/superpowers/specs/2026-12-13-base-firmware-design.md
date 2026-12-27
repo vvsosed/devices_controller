@@ -316,7 +316,8 @@ performs **no flash write**.
 - Root is the read-only SquashFS slot.
 - `/data` is the ext4 partition. `/etc` and `/root` are writable overlays whose
   upper layers live on `/data`, using the same mechanisms as the template.
-  `/var/log` is volatile.
+  `/var/log` is volatile. (Since 2026-12-27 the journal in it is on `/data`:
+  `2026-12-27-journal-on-ssd-design.md`.)
 - Anything that must survive reboots and slot switches lives on `/data` or in
   the `/etc` overlay: SSH host keys and the claimed login key, the hostname,
   Wi-Fi credentials changed at runtime.

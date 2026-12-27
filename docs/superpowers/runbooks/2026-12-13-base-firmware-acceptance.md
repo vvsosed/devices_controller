@@ -2025,6 +2025,102 @@ pairs of changes, with it 0 times in 600. Also run, at about the pace of the
 sensor: 60 times a simulated 82 °C and 70 °C, 0.3 s apart, under load: 60 times
 `648000` and 60 times back to `816000`.
 
+### 3.22 The log survives a restart
+
+This step needs an image built at or after the commit
+`journal: keep the log on the SSD, 500 MB at most`, and an update that is
+confirmed (`fw_printenv upgrade_available` says `0`): part 3 is a start that
+would count in a trial. Over SSH.
+
+**1. Where the log is.**
+
+```
+# grep ' /var/volatile/log/journal ' /proc/mounts
+# journalctl -b --no-pager | grep 'System Journal'
+# journalctl --disk-usage; ls /data/log/journal
+# journalctl --no-pager | grep -c 'PRIVATE KEY'
+# systemctl --failed --no-legend
+```
+
+**Must see.** The partition of `/data` (ext4) at `/var/volatile/log/journal`. A
+line `System Journal (/var/log/journal/...) is ..., max 500M, ...`. One directory
+with a long name. `0`. No failed unit. New in the log are up to three warnings
+`Cannot set file attributes for '/var/log/journal...`: systemd wants to switch
+off something that ext4 does not have. They are harmless.
+
+**2. A normal restart.**
+
+```
+# logger -t devctl-test "one, before a normal restart"; reboot
+```
+
+and after it:
+
+```
+# journalctl --list-boots --no-pager
+# journalctl -b -1 -t devctl-test --no-pager
+# journalctl -b -1 -n 3 --no-pager
+# dmesg | grep -i ext4
+```
+
+**Must see.** At least two starts. The line `one`. The last lines of the start
+before, from its shutdown. `mounted filesystem` and no `recovery complete`: the
+log did not keep `/data` from being unmounted.
+
+**3. A sudden restart.** The last command resets the board at once, as a crash
+would; the SSH session hangs (leave it with `Enter`, `~`, `.`).
+
+```
+# logger -t devctl-test "two, 70 s before the reset"; sleep 70
+# logger -t devctl-test "three, at the reset"; echo b > /proc/sysrq-trigger
+```
+
+and after it:
+
+```
+# journalctl -b -1 -t devctl-test --no-pager
+# systemctl is-system-running; systemctl --failed --no-legend
+```
+
+**Must see.** The line `two`. The line `three` may be missing: the log is written
+to the SSD once a minute. `running`, no failed unit. A line that a journal file
+was `corrupted or uncleanly shut down, renaming and replacing` is normal here;
+the old file can still be read. (The SSD keeps its power in this test. A real
+power cut can also lose what is in the SSD's own cache.)
+
+**4. Without `/data`, and with a mount that fails.** Neither is real: a test file
+in `/run` changes the mount unit until it is deleted or the board restarts. In
+one session:
+
+```
+# U=var-volatile-log-journal.mount; F=systemd-journal-flush.service; T=/run/systemd/system/$U.d/test.conf
+# mkdir -p ${T%/*}
+# n() { journalctl -q -D $1/log/journal -t devctl-test -o cat --no-pager 2>/dev/null | grep -c "$2"; }
+# again() { systemctl stop $F $U; rmdir /var/volatile/log/journal 2>/dev/null; systemctl daemon-reload; systemctl start $F; logger -t devctl-test $1; sleep 1; echo "$1: flush $(systemctl is-active $F), mount $(systemctl is-active $U); in /run $(n /run $1), /var/volatile $(n /var/volatile $1), /data $(n /data $1)"; }
+# printf '[Unit]\nConditionPathIsMountPoint=/no-such\n' > $T; again no-data
+# printf '[Mount]\nWhat=/proc/no-such\n' > $T; again failed-mount
+# rm $T; again normal
+# systemctl reset-failed; systemctl --failed --no-legend; journalctl -t devctl-test --no-pager | tail -n 3
+```
+
+**Must see.**
+
+| Line | Flush | Mount | `/run` | `/var/volatile` | `/data` |
+|---|---|---|---|---|---|
+| `no-data` | active | inactive | 1 | 0 | 0 |
+| `failed-mount` | inactive | failed | 1 | 0 | 0 |
+| `normal` | active | active | 0 | 1 | 1 |
+
+At `failed-mount` systemd also says that a dependency failed: that is the test.
+(`normal`: `/var/volatile/log/journal` and `/data/log/journal` are the same
+directory.) No failed unit at the end, and all three lines: what was in RAM has
+moved to the SSD.
+
+**5. With the next update.** After it is installed and confirmed:
+`# journalctl --list-boots --no-pager` also has the starts of the other slot.
+
+**Result:**
+
 ---
 
 ## Gate 3 summary
@@ -2052,6 +2148,7 @@ sensor: 60 times a simulated 82 °C and 70 °C, 0.3 s apart, under load: 60 time
 | 3.19 One log daemon; quiet Wi-Fi driver (level `0`) | PASS, image of `5a68abd`: level 0, 581 lines, 0 `RTW` (journal, `dmesg`, serial console), no second copies, neither daemon. Before it, PASS against the level-`2` Must-see, image of `3ec1bbb`: 687 lines, 84 `RTW`, no second copies, level 2, neither daemon (`70b4523`: 2445, 1492, copies, level 4, both) |
 | 3.20 Administration tools: tmux, nano, curl, rsync; no vi | PASS, image of `99ffe2c`: over SSH, from the PC (rsync) and on the serial console (`vt220`, nano) |
 | 3.21 CPU speeds at rest and under load; slows down at a simulated 82 °C and recovers; 4000 changes of speed; ten restarts | PASS, with a simulated temperature |
+| 3.22 The log is on the SSD and survives a normal and a sudden restart; without `/data`, or with a failed mount, it stays in RAM | |
 
 ---
 
