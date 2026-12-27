@@ -290,5 +290,5 @@ esac
 # connection is key-only; the current session is unaffected.
 echo "Password login is now disabled for this device."
 DONE=1
-# Same-boot safety net only -- /var/log is volatile tmpfs, gone on reboot.
+# The journal stays on /data over restarts: nothing secret may go into it.
 logger -t devctl-ssh-bootstrap "device claimed; private key shown above and discarded" 2>/dev/null || true

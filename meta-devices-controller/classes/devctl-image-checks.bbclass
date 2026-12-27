@@ -45,6 +45,7 @@ devctl_image_checks() {
 	devctl_check_preinit
 	devctl_check_data_mountpoint
 	devctl_check_volatile_log
+	devctl_check_journal_on_data
 	devctl_check_one_log_daemon
 	devctl_check_no_plain_kernel
 	devctl_check_uboot_env_files
@@ -196,8 +197,9 @@ devctl_check_data_mountpoint() {
 	fi
 }
 
-# Logs are not persistent (spec 8.4): /var/log is in the RAM-backed
-# /var/volatile.
+# /var/log is in the RAM-backed /var/volatile (spec 8.4), the same with and
+# without /data. Only the journal's directory in it comes from /data:
+# devctl_check_journal_on_data.
 devctl_check_volatile_log() {
 	log=$(devctl_image_path_nofollow /var/log)
 	if [ -L "$log" ]; then
@@ -213,10 +215,73 @@ devctl_check_volatile_log() {
 	fi
 }
 
+# The journal is on /data and survives a restart (recipes-core/devctl-journal):
+# a bind mount puts /data/log/journal at /var/log/journal, and the service that
+# moves the journal there from /run needs the mount. Without /data the mount is
+# skipped and the journal stays in RAM. If the service did not need the mount, a
+# mount that fails would leave an empty directory in the RAM disk
+# /var/volatile, and the journal would go there with the limit meant for the SSD.
+# The mount unit names /var/volatile/log because systemd refuses a mount point
+# with a symbolic link in its path.
+devctl_check_journal_on_data() {
+	devctl_check_lines ${systemd_system_unitdir}/var-volatile-log-journal.mount \
+		"ConditionPathIsMountPoint=/data" "What=/data/log/journal" \
+		"Where=/var/volatile/log/journal" "Type=none" "Options=bind"
+	devctl_check_lines ${systemd_system_unitdir}/systemd-journal-flush.service.d/10-devctl-journal-on-data.conf \
+		"RequiresMountsFor=/var/volatile/log/journal"
+	devctl_check_lines ${systemd_unitdir}/journald.conf.d/10-devctl-journal.conf \
+		"Storage=auto" "SystemMaxUse=500M" "SyncIntervalSec=1min"
+
+	wants=${systemd_system_unitdir}/sysinit.target.wants/systemd-journal-flush.service
+	if [ -f "$(devctl_image_path $wants)" ]; then
+		bbplain "devctl-image-checks: systemd-journal-flush.service: wanted by sysinit.target"
+	else
+		bbplain "devctl-image-checks: systemd-journal-flush.service: not wanted by sysinit.target"
+		devctl_check_failed "systemd-journal-flush.service does not run at startup: the journal would stay in RAM"
+	fi
+
+	# Another file that sets one of the three could win over ours.
+	files=""
+	for dir in ${systemd_unitdir} ${sysconfdir}/systemd; do
+		files="$files $(devctl_image_path $dir/journald.conf)"
+		for conf in $(devctl_image_path $dir/journald.conf.d)/*.conf; do
+			files="$files $(devctl_image_path $dir/journald.conf.d/$(basename "$conf"))"
+		done
+	done
+	for setting in Storage=auto SystemMaxUse=500M SyncIntervalSec=1min; do
+		name=${setting%%=*}
+		other=$(grep -IHE "^[[:space:]]*$name[[:space:]]*=" $files 2>/dev/null | grep -v ":$setting\$" || true)
+		if [ -n "$other" ]; then
+			devctl_check_failed "$name= is not ${setting#*=} in: $(echo "$other" | sed "s#${IMAGE_ROOTFS}##" | tr '\n' ';')"
+		fi
+	done
+}
+
+# devctl_check_lines <file in the image> <line>...: the file exists and has each
+# of these lines, exactly.
+devctl_check_lines() {
+	name=$1
+	shift
+	file=$(devctl_image_path $name)
+	if [ ! -f "$file" ]; then
+		bbplain "devctl-image-checks: $name: missing"
+		devctl_check_failed "$name is not in the image"
+		return 0
+	fi
+	for line in "$@"; do
+		if grep -Fqx "$line" "$file"; then
+			bbplain "devctl-image-checks: $(basename $name): $line"
+		else
+			bbplain "devctl-image-checks: $(basename $name): no line $line"
+			devctl_check_failed "$name has no line $line"
+		fi
+	done
+}
+
 # systemd-journald is the only log daemon. It reads the kernel log and
 # /dev/log itself. BusyBox's klogd reads the kernel log too and sends every
 # line to /dev/log, so each kernel line is in the journal twice, and syslogd
-# keeps one more copy in /var/log/messages, all of it in RAM (runbook 3.19).
+# keeps one more copy in /var/log/messages, in RAM (runbook 3.19).
 # Both come from the package busybox-syslog, which packagegroup-core-boot
 # installs unless VIRTUAL-RUNTIME_base-utils-syslog is empty
 # (conf/distro/devctl.conf). "logger" is an applet of the busybox package
