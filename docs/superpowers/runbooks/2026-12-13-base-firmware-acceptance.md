@@ -2111,7 +2111,8 @@ one session:
 | `failed-mount` | inactive | failed | 1 | 0 | 0 |
 | `normal` | active | active | 0 | 1 | 1 |
 
-At `failed-mount` systemd also says that a dependency failed: that is the test.
+Each `systemctl stop` warns that the unit `changed on disk`, and at `failed-mount`
+systemd says that a dependency failed: that is the test.
 (`normal`: `/var/volatile/log/journal` and `/data/log/journal` are the same
 directory.) No failed unit at the end, and all three lines: what was in RAM has
 moved to the SSD.
@@ -2119,7 +2120,17 @@ moved to the SSD.
 **5. With the next update.** After it is installed and confirmed:
 `# journalctl --list-boots --no-pager` also has the starts of the other slot.
 
-**Result:**
+**Result:** parts 1 to 4 PASS (2026-12-27, run by Claude Code over SSH from the
+PC, the serial console recorded meanwhile; the image built from the change that
+added this step, installed by update into slot A and confirmed). Part 5 is open: it
+needs the next update.
+Part 1: the mount as described, `max 500M`, 10.1 MB in use, one directory, `0`, no
+failed unit. Part 2: on the serial console
+`Unmounted Journal on the persistent partition.`, then `Unmounted /data.`, no
+`Failed unmounting`; after it two starts, the line `one`, and last lines from the
+shutdown. Part 3: three starts, `two` is there, `three` is not; `running`, no failed
+unit, slot A as before. Part 4: the three rows as in the table; no failed unit at
+the end, and all three lines on the SSD.
 
 ---
 
@@ -2148,7 +2159,7 @@ moved to the SSD.
 | 3.19 One log daemon; quiet Wi-Fi driver (level `0`) | PASS, image of `5a68abd`: level 0, 581 lines, 0 `RTW` (journal, `dmesg`, serial console), no second copies, neither daemon. Before it, PASS against the level-`2` Must-see, image of `3ec1bbb`: 687 lines, 84 `RTW`, no second copies, level 2, neither daemon (`70b4523`: 2445, 1492, copies, level 4, both) |
 | 3.20 Administration tools: tmux, nano, curl, rsync; no vi | PASS, image of `99ffe2c`: over SSH, from the PC (rsync) and on the serial console (`vt220`, nano) |
 | 3.21 CPU speeds at rest and under load; slows down at a simulated 82 °C and recovers; 4000 changes of speed; ten restarts | PASS, with a simulated temperature |
-| 3.22 The log is on the SSD and survives a normal and a sudden restart; without `/data`, or with a failed mount (both simulated), it stays in RAM | |
+| 3.22 The log is on the SSD and survives a normal and a sudden restart; without `/data`, or with a failed mount (both simulated), it stays in RAM | PASS; part 5 (the other slot's starts after the next update) is open |
 
 ---
 

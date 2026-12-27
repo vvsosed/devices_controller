@@ -73,11 +73,12 @@ hardware".
 **Verified on the board: what the runbook records.** A successful build
 proves nothing about the board. The owner runs the runbook (stages 0 to 5,
 five gates); its results header and its gate summaries say what was run on
-the board and what was seen. As of 2026-12-26: gate 1 is passed (stages 0
+the board and what was seen. As of 2026-12-27: gate 1 is passed (stages 0
 and 1). The runbook has entries for every step of stage 2 but 2.3
 (provisioning over the network), for every step of stage 3 but 3.2 and 3.5
-(Ethernet), 3.22 (the log on the SSD) and the optional 3.16, and for every step of
-stage 4 (updates); some of them say what was not recorded.
+(Ethernet) and the optional 3.16, and for every step of stage 4 (updates); some of
+them say what was not recorded, and 3.22 (the log on the SSD) still lacks its last
+part, the log after an update.
 Gates 2 and 3 are not passed yet. Of stage 5 (the clock module) 5.2 to 5.4 have
 results, 5.2 without its meter readings.
 A step without a result there is not verified, and a claim about the board in
@@ -505,8 +506,9 @@ result yet (5.5 to 5.7).
 ### Reading the log
 
 The log is systemd's journal, in binary files under `/data/log/journal`, shared by
-both slots. It is meant to survive a restart and an update (runbook 3.22, not yet
-run). `journalctl` reads it:
+both slots. It survives a normal and a sudden restart (runbook 3.22), of a sudden one
+without about the last minute. It is meant to survive an update too (not yet
+verified on hardware). `journalctl` reads it:
 
 ```sh
 journalctl --list-boots             # the starts the log still has
@@ -517,8 +519,8 @@ journalctl -b -1 > /tmp/log.txt     # as text
 ```
 
 Without `-b` it shows every start it has. It keeps at most 500 MB and leaves 5% of
-`/data` free (4 GB at most); the oldest files are deleted first. In a degraded boot the log is in
-RAM, as `/data` is not there. The settings are in
+`/data` free (4 GB at most); the oldest files are deleted first. In a degraded boot
+the log is in RAM, as `/data` is not there. The settings are in
 `recipes-core/devctl-journal/files/`.
 
 ## Known limits
