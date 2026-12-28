@@ -3632,8 +3632,15 @@ network, as in 5.4, and compare `# date -u` with the PC's clock at once.
 **Must see.** Nothing is required: write down the numbers. (A typical 20 ppm
 crystal gives up to about 2 seconds a day.)
 
-**Result:** ______________
-(hours without NTP: ______, difference: ______ s, the board is fast / slow)
+**Result:** measured, with two differences from the step (2026-12-28, power by the
+owner, the log read by Claude Code over SSH from the PC): 21 hours without power,
+not a day, and a start with a network.
+(hours without NTP: 20.9, difference: 0.44 s, the board is slow)
+The difference is the correction at the first NTP synchronization, 10 seconds
+after the start of the log, taken from the journal and not from a comparison with
+the PC. It is not an exact rate: the kernel reads the module in whole seconds, and
+the module's own offset at the switch-off was not read. If it was 0.8 s ahead, as
+in 5.3, the module lost between 0.7 and 1.8 s in this time.
 
 ### 5.6 Without the module
 
@@ -3676,6 +3683,6 @@ right time again.
 | 5.2 BAT 2.8 to 3.5 V; pins 3 and 5 about 3.3 V; first start: the module is `rtc0`, one line in the report, no failed unit, the update confirmed | First start PASS: `rtc0`, `has lost its time` (never set before), no failed unit, A confirmed; run by Claude Code over SSH; the meter readings not reported yet |
 | 5.3 NTP sets the module | PASS: the same date and time 15 minutes after NTP, the module 0.8 s ahead; run by Claude Code over SSH |
 | 5.4 The right time without a network; the report says the module set it | PASS: off for about 114 minutes, no network, 0.55 s ahead of the PC, set by the module; power by the owner, serial console read by Claude Code from the PC |
-| 5.5 Drift (seconds per day) | |
+| 5.5 Drift (seconds per day) | Measured, no exact rate: 0.44 s slow after 20.9 hours, probably 1 to 2 s a day; off for less than a day and started with a network |
 | 5.6 Without the module: the board starts, `no clock module found`, no failed unit | |
 | 5.7 Cell removed: the report says the time was lost; right again after NTP | |
