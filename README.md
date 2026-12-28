@@ -73,13 +73,13 @@ hardware".
 **Verified on the board: what the runbook records.** A successful build
 proves nothing about the board. The owner runs the runbook (stages 0 to 5,
 five gates); its results header and its gate summaries say what was run on
-the board and what was seen. As of 2026-12-27: gate 1 is passed (stages 0
+the board and what was seen. As of 2026-12-28: gate 1 is passed (stages 0
 and 1). The runbook has entries for every step of stage 2 but 2.3
 (provisioning over the network), for every step of stage 3 but 3.2 and 3.5
 (Ethernet) and the optional 3.16, and for every step of stage 4 (updates); some of
 them say what was not recorded, and 3.22 (the log on the SSD) still lacks its last
 part, the log after an update.
-Gates 2 and 3 are not passed yet. Of stage 5 (the clock module) 5.2 to 5.4 have
+Gates 2 and 3 are not passed yet. Of stage 5 (the clock module) 5.2 to 5.5 have
 results, 5.2 without its meter readings.
 A step without a result there is not verified, and a claim about the board in
 any other document needs a runbook result.
@@ -482,8 +482,8 @@ the board's 3.3 V.
 The build checks the driver, the device tree and the report. On the board, the
 first start found the module, NTP set it, and after about two hours without
 power the board had the right time with no network (runbook 5.2 to 5.4,
-2026-12-26). The drift, and starts without the module or its cell, have no
-result yet (5.5 to 5.7).
+2026-12-26). After 21 hours without power it was 0.44 s slow (5.5, not an exact
+rate). Starts without the module or its cell have no result yet (5.6 and 5.7).
 
 ## Recovery
 
