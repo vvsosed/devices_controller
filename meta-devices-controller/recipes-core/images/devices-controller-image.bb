@@ -53,7 +53,8 @@ IMAGE_INSTALL += "devctl-journal"
 IMAGE_INSTALL += "dropbear devctl-ssh-bootstrap"
 
 # Network: systemd-networkd, systemd-resolved and wpa_supplicant configuration
-# for eth0 and wlan0 (devctl-network), wpa_supplicant itself and iw.
+# for eth0, home0 (the dongle) and ap0 (the access point) (devctl-network),
+# wpa_supplicant itself and iw.
 # Name and discovery: the hostname from the eth0 MAC address and the SSH
 # advertisement, answered by Avahi (devctl-mdns). zram: compressed RAM swap.
 # The watchdog needs no package: systemd-conf carries its setting.

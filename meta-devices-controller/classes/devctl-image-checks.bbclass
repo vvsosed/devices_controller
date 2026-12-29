@@ -57,7 +57,8 @@ devctl_image_checks() {
 	devctl_check_root_overlay_mode
 	devctl_check_network
 	devctl_check_clock
-	devctl_check_wpa_umask
+	devctl_check_wpa_umask home0
+	devctl_check_wpa_umask ap0
 	devctl_check_networkd_storage
 	devctl_check_hostname
 	devctl_check_avahi
@@ -724,58 +725,125 @@ devctl_check_root_overlay_mode() {
 }
 
 # The network configuration (recipes-connectivity/devctl-network) and the
-# programs it drives: the .network files for eth0 and wlan0, the Wi-Fi
-# configuration (0600: it holds the passphrase; when it holds the placeholder
-# network CHANGE_ME, that network is turned off by a line disabled=1, or
-# wlan0 would join any access point with that name and passphrase; nothing
-# of the file's content is printed), systemd-networkd and
-# systemd-resolved, systemd-timesyncd (the clock) and wpa_supplicant@wlan0
-# enabled, wpa_supplicant and iw
-# installed. The driver's second interface, wlan1, is not configured and
-# nothing waits for it: no unit, .network file or drop-in may name it.
+# programs it drives. Ethernet; home0, the USB dongle, which joins the home
+# network; ap0, the second interface of the built-in adapter, which is the
+# board's own access point. For these: the .network files and the .link file
+# that names the dongle, resolved listening on the address ap0 has, the two
+# wpa_supplicant configurations and what starts their services (the functions
+# below), systemd-networkd, systemd-resolved and systemd-timesyncd (the clock)
+# enabled, wpa_supplicant and iw installed.
+#
+# wpa_supplicant@wlan0.service, which older images join the home network with,
+# is masked: a link to it left in the board's /etc overlay would otherwise
+# start it here, and the built-in adapter would leave the access point's
+# channel for the router's. And nothing else may configure or wait for the
+# kernel's own names, wlan0 and wlan1: the built-in adapter's first interface
+# is not used, and the dongle never keeps such a name.
 devctl_check_network() {
-	for f in ${sysconfdir}/systemd/network/10-ethernet.network ${sysconfdir}/systemd/network/25-wireless.network; do
-		if [ -f "$(devctl_image_path $f)" ]; then
-			bbplain "devctl-image-checks: $f: present"
-		else
-			bbplain "devctl-image-checks: $f: missing"
-			devctl_check_failed "$f is missing"
-		fi
-	done
-	conf=$(devctl_image_path_nofollow ${sysconfdir}/wpa_supplicant/wpa_supplicant-wlan0.conf)
-	if [ -f "$conf" ] && [ ! -L "$conf" ]; then
-		mode=$(stat -c %a "$conf")
-		bbplain "devctl-image-checks: wpa_supplicant-wlan0.conf: regular file, mode $mode"
-		if [ "$mode" != 600 ]; then
-			devctl_check_failed "wpa_supplicant-wlan0.conf has mode $mode, not 600: it holds the Wi-Fi passphrase"
-		fi
-		if grep -q 'CHANGE_ME' "$conf"; then
-			if grep -Eq '^[[:space:]]*disabled=1[[:space:]]*$' "$conf"; then
-				bbplain "devctl-image-checks: wpa_supplicant-wlan0.conf: placeholder network CHANGE_ME, turned off (disabled=1)"
-			else
-				bbplain "devctl-image-checks: wpa_supplicant-wlan0.conf: placeholder network CHANGE_ME, no line disabled=1"
-				devctl_check_failed "wpa_supplicant-wlan0.conf holds the placeholder network CHANGE_ME without a line disabled=1: wlan0 would join any access point with that name and passphrase"
-			fi
-		else
-			bbplain "devctl-image-checks: wpa_supplicant-wlan0.conf: no placeholder network CHANGE_ME"
-		fi
+	net=${sysconfdir}/systemd/network
+	if [ -f "$(devctl_image_path $net/10-ethernet.network)" ]; then
+		bbplain "devctl-image-checks: $net/10-ethernet.network: present"
 	else
-		bbplain "devctl-image-checks: wpa_supplicant-wlan0.conf: missing or not a regular file"
-		devctl_check_failed "${sysconfdir}/wpa_supplicant/wpa_supplicant-wlan0.conf is missing or not a regular file"
+		bbplain "devctl-image-checks: $net/10-ethernet.network: missing"
+		devctl_check_failed "$net/10-ethernet.network is missing"
+	fi
+	devctl_check_lines $net/10-home0.link "Driver=mt7601u" "Name=home0"
+	devctl_check_lines $net/25-home0.network "Name=home0" "RequiredForOnline=routable" "DHCP=yes" "RouteMetric=20"
+	devctl_check_lines $net/30-ap0.network "Name=ap0" "RequiredForOnline=no" "Address=192.168.77.1/24" \
+		"DHCPServer=yes" "IPMasquerade=ipv4" "LinkLocalAddressing=no" "IPv6AcceptRA=no" \
+		"PoolOffset=100" "PoolSize=100" "DNS=_server_address" "PersistLeases=no"
+	address=""
+	if [ -f "$(devctl_image_path $net/30-ap0.network)" ]; then
+		address=$(sed -n 's,^Address=\([0-9.]*\)/.*,\1,p' "$(devctl_image_path $net/30-ap0.network)")
+	fi
+	devctl_check_lines ${nonarch_libdir}/systemd/resolved.conf.d/10-devctl-ap0.conf "DNSStubListenerExtra=${address:-<no address in 30-ap0.network>}"
+	devctl_check_lines ${systemd_system_unitdir}/wpa_supplicant@.service.d/10-devctl-interface.conf "BindsTo=sys-subsystem-net-devices-%i.device"
+	for interface in home0 ap0; do
+		devctl_check_wpa_config $interface
+		devctl_check_started_by_interface $interface
+	done
+	devctl_check_lines ${sysconfdir}/wpa_supplicant/wpa_supplicant-ap0.conf "    mode=2" "    frequency=2412" \
+		"    key_mgmt=WPA-PSK" "    proto=RSN" "    pairwise=CCMP" "    group=CCMP"
+	link=$(devctl_image_path_nofollow ${sysconfdir}/systemd/system/wpa_supplicant@wlan0.service)
+	target=none
+	if [ -L "$link" ]; then
+		target=$(readlink "$link")
+	fi
+	bbplain "devctl-image-checks: wpa_supplicant@wlan0.service: symbolic link in ${sysconfdir}/systemd/system to: $target"
+	if [ "$target" != /dev/null ]; then
+		devctl_check_failed "wpa_supplicant@wlan0.service is not masked (a link to /dev/null in ${sysconfdir}/systemd/system): a link left in the board's /etc overlay would start it, and the built-in adapter would join the home network"
 	fi
 	for unit in systemd-networkd.service systemd-resolved.service systemd-timesyncd.service; do
 		devctl_check_enabled $unit
 	done
-	devctl_check_enabled wpa_supplicant@wlan0.service
 	for tool in wpa_supplicant iw; do
 		devctl_check_tool $tool
 	done
-	named=$(grep -rIl 'wlan1' $(devctl_image_path ${sysconfdir}/systemd) $(devctl_image_path ${nonarch_libdir}/systemd/network) $(devctl_image_path ${nonarch_libdir}/systemd/system) $(devctl_image_path ${nonarch_libdir}/systemd/system.conf.d) 2>/dev/null || true)
+	named=$(grep -rIlE '^[^#]*wlan[01]' $(devctl_image_path ${sysconfdir}/systemd) $(devctl_image_path ${nonarch_libdir}/systemd/network) $(devctl_image_path ${nonarch_libdir}/systemd/system) $(devctl_image_path ${nonarch_libdir}/systemd/system.conf.d) $(devctl_image_path ${nonarch_libdir}/systemd/resolved.conf.d) 2>/dev/null || true)
 	if [ -n "$named" ]; then
-		bbplain "devctl-image-checks: files naming wlan1: $(echo $named)"
-		devctl_check_failed "wlan1 is named in $(echo $named): only wlan0 is configured and nothing may wait for wlan1"
+		bbplain "devctl-image-checks: files naming wlan0 or wlan1: $(echo $named)"
+		devctl_check_failed "wlan0 or wlan1 is named in $(echo $named): only home0 and ap0 are configured and nothing may wait for the kernel's own names"
 	else
-		bbplain "devctl-image-checks: files naming wlan1: none"
+		bbplain "devctl-image-checks: files naming wlan0 or wlan1: none"
+	fi
+}
+
+# devctl_check_wpa_config <interface>: its wpa_supplicant configuration is a
+# regular file, 0600 (it holds a passphrase; nothing of its content is
+# printed). When it holds the placeholder network CHANGE_ME, that network is
+# turned off by a line disabled=1: home0 would join any access point with that
+# name and passphrase, and ap0 would be one.
+devctl_check_wpa_config() {
+	name=wpa_supplicant-$1.conf
+	conf=$(devctl_image_path_nofollow ${sysconfdir}/wpa_supplicant/$name)
+	if [ ! -f "$conf" ] || [ -L "$conf" ]; then
+		bbplain "devctl-image-checks: $name: missing or not a regular file"
+		devctl_check_failed "${sysconfdir}/wpa_supplicant/$name is missing or not a regular file"
+		return 0
+	fi
+	mode=$(stat -c %a "$conf")
+	bbplain "devctl-image-checks: $name: regular file, mode $mode"
+	if [ "$mode" != 600 ]; then
+		devctl_check_failed "$name has mode $mode, not 600: it holds a Wi-Fi passphrase"
+	fi
+	if ! grep -q 'CHANGE_ME' "$conf"; then
+		bbplain "devctl-image-checks: $name: no placeholder network CHANGE_ME"
+	elif grep -Eq '^[[:space:]]*disabled=1[[:space:]]*$' "$conf"; then
+		bbplain "devctl-image-checks: $name: placeholder network CHANGE_ME, turned off (disabled=1)"
+	else
+		bbplain "devctl-image-checks: $name: placeholder network CHANGE_ME, no line disabled=1"
+		devctl_check_failed "$name holds the placeholder network CHANGE_ME without a line disabled=1: the board would join, or be, an access point whose passphrase anyone knows"
+	fi
+}
+
+# devctl_check_started_by_interface <interface>: wpa_supplicant@<interface> is
+# started by the interface's device unit (a link in its .wants directory in
+# ${systemd_system_unitdir}) and by nothing else: from multi-user.target, a
+# missing dongle would hold up every start for 90 seconds.
+devctl_check_started_by_interface() {
+	unit=wpa_supplicant@$1.service
+	wants=sys-subsystem-net-devices-$1.device.wants
+	link=$(devctl_image_path_nofollow ${systemd_system_unitdir}/$wants/$unit)
+	target=none
+	if [ -L "$link" ]; then
+		target=$(readlink "$link")
+	fi
+	bbplain "devctl-image-checks: $wants/$unit: symbolic link to: $target"
+	if [ "$target" != ../wpa_supplicant@.service ] || [ ! -f "$(devctl_image_path ${systemd_system_unitdir}/$wants/$unit)" ]; then
+		devctl_check_failed "$unit is not started by its interface: ${systemd_system_unitdir}/$wants/$unit is not a link to ../wpa_supplicant@.service"
+	fi
+	others=""
+	for dir in ${sysconfdir}/systemd/system ${systemd_system_unitdir}; do
+		for link in $(devctl_image_path $dir)/*.wants/$unit $(devctl_image_path $dir)/*.requires/$unit; do
+			if [ -L "$link" ] || [ -e "$link" ]; then
+				by=$(basename "$(dirname "$link")")
+				[ "$by" = "$wants" ] || others="$others $dir/$by"
+			fi
+		done
+	done
+	bbplain "devctl-image-checks: $unit: also started by:${others:- nothing}"
+	if [ -n "$others" ]; then
+		devctl_check_failed "$unit is also started by$others: without the interface, that waits 90 seconds for it"
 	fi
 }
 
@@ -808,14 +876,14 @@ devctl_check_clock() {
 	done
 }
 
-# wpa_supplicant writes wpa_supplicant-wlan0.conf, which holds the Wi-Fi
-# passphrase, whenever the configuration is saved (wpa_cli save_config; the
+# devctl_check_wpa_umask <interface>: wpa_supplicant writes
+# wpa_supplicant-<interface>.conf, which holds a Wi-Fi passphrase, whenever the configuration is saved (wpa_cli save_config; the
 # file has update_config=1): as a new file, <file>.tmp, renamed over the old
 # one, with no mode of its own (wpa_config_write in
 # wpa_supplicant/config_file.c, 2.11: only Android sets one). The file gets
 # the mode the service's umask leaves: 0644 with systemd's default
 # UMask=0022, readable by every user (seen on the board after runbook 4.12).
-# So wpa_supplicant@wlan0.service must run with a UMask= that clears every
+# So wpa_supplicant@<interface>.service must run with a UMask= that clears every
 # group and other bit (one ending in 77). Found as systemd finds it: the unit
 # file is the first of the instance's and then the template's name in
 # ${sysconfdir}/systemd/system and then ${systemd_system_unitdir}; then come
@@ -825,7 +893,7 @@ devctl_check_clock() {
 # hides it and sets nothing), read in file-name order. The last UMask= of a
 # [Service] section counts; an empty one means the default again.
 devctl_check_wpa_umask() {
-	unit=wpa_supplicant@wlan0.service
+	unit=wpa_supplicant@$1.service
 	value=""
 	where="systemd's default"
 	unitfile=""
@@ -889,7 +957,7 @@ devctl_check_wpa_umask() {
 	fi
 	bbplain "devctl-image-checks: $unit: UMask=$value ($where)"
 	if ! expr "$value" : '[0-7]*77$' >/dev/null; then
-		devctl_check_failed "$unit runs with UMask=$value ($where), which leaves group or other bits: a configuration saved with wpa_cli save_config (wpa_supplicant-wlan0.conf, which holds the Wi-Fi passphrase) is written readable by other users; the service needs UMask=0077 (a drop-in for wpa_supplicant@.service)"
+		devctl_check_failed "$unit runs with UMask=$value ($where), which leaves group or other bits: a configuration saved with wpa_cli save_config (wpa_supplicant-$1.conf, which holds a Wi-Fi passphrase) is written readable by other users; the service needs UMask=0077 (a drop-in for wpa_supplicant@.service)"
 	fi
 }
 

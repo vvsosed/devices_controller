@@ -1,0 +1,9 @@
+# The Wi-Fi dongle (chip MT7601, driver mt7601u) is home0, the connection to
+# the home network, in whatever USB port it is and whichever Wi-Fi driver
+# starts first: the kernel's own names, wlan<n>, depend on that order. With a
+# second dongle of this kind it is not defined which one becomes home0.
+[Match]
+Driver=mt7601u
+
+[Link]
+Name=home0

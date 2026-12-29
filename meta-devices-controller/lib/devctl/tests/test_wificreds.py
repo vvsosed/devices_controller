@@ -10,7 +10,7 @@ TEMPLATE = "@WIFI_SSID@|@WIFI_PSK@|@WIFI_COUNTRY@"
 # the example of the credentials file.
 FILES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
                      "recipes-connectivity", "devctl-network", "files")
-TEMPLATE_FILE = os.path.join(FILES, "wpa_supplicant-wlan0.conf.in")
+TEMPLATE_FILE = os.path.join(FILES, "wpa_supplicant-home0.conf.in")
 AP_TEMPLATE_FILE = os.path.join(FILES, "wpa_supplicant-ap0.conf.in")
 EXAMPLE_FILE = os.path.join(FILES, "wifi-credentials.env.example")
 
