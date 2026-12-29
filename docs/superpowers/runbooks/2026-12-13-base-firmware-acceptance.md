@@ -2321,6 +2321,66 @@ phones of the owner on the access point and the serial console recorded: 20 roun
 - The kernel's only message in that time: `hrtimer: interrupt took 630646 ns`, once,
   in round 1.
 
+### 3.27 The kernel's messages survive a crash
+
+This step needs an image built at or after the commit
+`systemd: put the kernel's kept messages into the log`, and an update that is
+confirmed (`fw_printenv upgrade_available` says `0`): parts 3 and 4 are starts that
+would count in a trial. Over SSH, with the serial console connected. Parts 3 and 4
+hang the SSH session (leave it with `Enter`, `~`, `.`).
+
+After every restart, two commands show what this start found:
+
+```
+# journalctl -b -t systemd-pstore --no-pager
+# journalctl -b -t systemd-pstore -o cat --output-fields=FILE --no-pager | tail -n 25
+```
+
+**1. The memory.**
+
+```
+# dmesg | grep -E 'ramoops|persistent_ram'
+# grep 50000000 /proc/iomem
+# systemctl is-enabled systemd-pstore; systemctl --failed --no-legend
+```
+
+**Must see.** `ramoops: using 0x80000@0x50000000, ecc: 16`. A line
+`50000000-5007ffff : reserved`. `enabled`, no failed unit. A line
+`persistent_ram: uncorrectable error in header` is normal after the power was off or
+the older slot ran: there was nothing to read.
+
+**2. A normal restart.** `# reboot`, then the two commands.
+
+**Must see.** `PStore console-ramoops-0.` and no `dmesg-ramoops`. The messages end with
+`reboot: Restarting system` (after it a line about corrected errors), which
+`journalctl -k -b -1` does not have. No failed unit, `ls /sys/fs/pstore` shows nothing.
+
+**3. A crash the kernel notices.** As in 4.13, with a line of our own before it:
+
+```
+# sync; echo devctl-test-3 > /dev/kmsg; echo c > /proc/sysrq-trigger
+```
+
+**Must see.** A restart after about 10 seconds. Then both `PStore dmesg-ramoops-0.` and
+`PStore console-ramoops-0.`, both with `devctl-test-3` and
+`Kernel panic - not syncing: sysrq triggered crash`. `running`, no failed unit.
+
+**4. A stop the kernel does not notice.** As in 3.16:
+
+```
+# sync; echo devctl-test-4 > /dev/kmsg; kill -SEGV 1
+```
+
+**Must see.** A restart by the watchdog within about 30 seconds. Then only
+`PStore console-ramoops-0.`, with `devctl-test-4` among its last lines. `running`, no
+failed unit.
+
+**5. Without power.** `# poweroff`, unplug the board for a minute, plug it in again.
+
+**Must see.** A normal start. `-- No entries --` for the first command, no failed unit.
+
+**Result:**
+
 ---
 
 ## Gate 3 summary
@@ -2353,6 +2413,7 @@ phones of the owner on the access point and the serial console recorded: 20 roun
 | 3.24 A device on the access point: address, internet, SSH from both networks | PASS, image of `4e0c15a`; by the owner and by Claude Code over SSH |
 | 3.25 Router and dongle go away and come back; a start without the dongle | PASS, image of `4e0c15a`; one USB port only; the router came back on channel 1 |
 | 3.26 One hour of load with two devices: `PASS`, no restart | PASS, image of `4e0c15a`: 20 rounds, 2600 of 2600 pings, no restart; run by Claude Code over SSH, serial console recorded on the PC |
+| 3.27 The kernel's messages from before a restart, a crash and a freeze are in the log; none after a power cut | |
 
 ---
 

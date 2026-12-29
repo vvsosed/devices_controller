@@ -116,6 +116,14 @@ update file, or README and runbook need a reflash or provisioning step.
   `systemd-journal-flush.service`, `devctl_check_journal_on_data`, README, runbook
   3.22. The drop-in does two things: it brings the mount in (the unit is not enabled),
   and it keeps the journal out of the RAM disk when the mount fails.
+- The RAM that keeps the kernel's messages, 512 KiB at `0x50000000`: kernel patch
+  0005, `DEVCTL_KERNEL_DT_STRINGS` and `DEVCTL_KERNEL_DT_NUMBERS` in
+  `linux-mainline_%.bbappend`, README, runbook 3.27. U-Boot must load nothing there:
+  the FIT starts at `devctl_fit_addr` in `devctl-uboot.env`, 80 MiB below, and no check
+  compares the two.
+- How those messages get into the log: `systemd_%.bbappend`, the two files
+  `10-devctl-pstore.conf` and `10-devctl-no-state-directory.conf` in
+  `recipes-core/devctl-journal/files/`, `devctl_check_pstore`, README, runbook 3.27.
 - The Wi-Fi interfaces. `home0` (the dongle): `10-home0.link`, `25-home0.network`,
   the `.device.wants` link and the configuration's name in `devctl-network.bb`,
   `devctl_check_network`, README, runbook. `ap0` (the built-in adapter): `if2name=` in
@@ -239,7 +247,8 @@ built and which checks passed. The runbook's result fields are for the owner.
   in `2026-12-25-tinyrtc-clock-design.md`, the CPU slowing down when hot in
   `2026-12-26-cpu-thermal-throttling-design.md`, the log on the SSD in
   `2026-12-27-journal-on-ssd-design.md`, the access point and the Wi-Fi dongle in
-  `2026-12-29-wifi-access-point-design.md`
+  `2026-12-29-wifi-access-point-design.md`, whose section 7 is about keeping the
+  kernel's last messages
 - Plans: `docs/superpowers/plans/`, same names without `-design`
 - Hardware acceptance runbook: `docs/superpowers/runbooks/2026-12-13-base-firmware-acceptance.md`
   (the single source for the commands the owner types)

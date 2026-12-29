@@ -52,7 +52,7 @@ hardware".
   Wi-Fi controller and the clock module's bus are on, and the clock module is
   `rtc0`, the clock the kernel sets the time from; the CPU's speeds are 408, 648
   and 816 MHz, the kernel cannot change its voltage, and the 80 °C limit slows
-  it down;
+  it down; 512 KiB of RAM are set aside for the kernel's messages;
 - in the root file system: `/boot/fitImage` is a real file, not a link; the
   pre-init is the first program the kernel starts; `/data` exists as an empty
   mount point; the U-Boot environment tools have their flash layout and the
@@ -61,7 +61,8 @@ hardware".
   to print nothing, level 0 (the options kmod will pass to it, with modprobe.d read
   as kmod reads it); the access point uses WPA2 on channel 1, and its address, DHCP
   server, DNS and NAT are configured; journald is the only log daemon, and its log goes to `/data`,
-  500 MB at most; Dropbear is configured as an unclaimed device; the SquashFS
+  500 MB at most; the kernel's kept messages are copied into it at every start;
+  Dropbear is configured as an unclaimed device; the SquashFS
   is gzip-compressed; tmux, curl, rsync and nano are installed, nano is the
   editor of login shells and BusyBox has no vi, tmux has a UTF-8 locale, the
   terminal database has the serial console's, a PC terminal's and tmux's
@@ -580,6 +581,27 @@ Without `-b` it shows every start it has. It keeps at most 500 MB and leaves 5% 
 the log is in RAM, as `/data` is not there. The settings are in
 `recipes-core/devctl-journal/files/`.
 
+### After a crash, a freeze or a restart you cannot explain
+
+When the kernel crashes or stops, the program that writes the log stops with it. So
+the kernel also writes its messages to 512 KiB of RAM that keep their content over a
+restart, and the next start copies them into the log (runbook 3.27; not yet verified
+on hardware):
+
+```sh
+journalctl -t systemd-pstore        # the starts that found kept messages
+journalctl -b -t systemd-pstore -o cat --output-fields=FILE | less
+                                    # the messages this start found
+```
+
+- The messages are in the log of the start *after* the crash, with that start's time.
+- Every restart leaves them, a normal one too: those end with
+  `reboot: Restarting system`.
+- A `dmesg-ramoops-0` beside `console-ramoops-0` means that the kernel noticed the
+  crash itself. If it froze, there is only the second.
+- If a start found none, the RAM had lost them. That points to the power, unless the
+  board was switched off or the other slot's older image ran before.
+
 ## Known limits
 
 - U-Boot assumes one provisioned disk. A second USB drive is meant not to
@@ -609,10 +631,10 @@ the log is in RAM, as `/data` is not there. The settings are in
   console. While looking for a Wi-Fi fault, as root:
   `echo 4 > /sys/module/8189fs/parameters/rtw_drv_log_level`, then `dmesg`;
   the level holds until the next start.
-- The log on the SSD lacks what the kernel says when it crashes, because the
-  program that writes the log stops with it: the serial console shows that. It
-  also lacks a crash in about the first 15 seconds of a start, and a power cut
-  can cost it the last minute.
+- What the kernel says when it crashes comes into the log at the next start only
+  (see "Reading the log"), and not after a power cut, which can also cost the log its
+  last minute. What programs wrote to the log in the last minute before a crash is
+  lost, and so is all they wrote if it comes in about the first 15 seconds of a start.
 - `/etc` changes live in one overlay on `/data`, shared by both slots. A file
   changed on the device shadows the same file of a newer image.
 - SWUpdate does not ask the disk to flush its cache before it switches the
