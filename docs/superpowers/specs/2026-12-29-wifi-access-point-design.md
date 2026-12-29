@@ -287,10 +287,24 @@ a restart? The boot loader sets the memory up again, and nobody has checked what
 that does to it. If the content is lost, part 2 is dropped, and a crash can only be
 caught by recording the serial console.
 
-If it is kept:
+**The test's result (2026-12-29): it is kept.** A throwaway kernel module wrote a
+pattern to 256 MiB of free memory and looked for it after the restart:
 
-- a kernel patch reserves the memory in the device tree, at an address that
-  neither U-Boot nor the kernel uses while starting;
+| | Restart with `reboot` | All CPUs stopped, restart by the watchdog |
+|---|---|---|
+| Pages still exact | 64753 of 65535 | 62959 of 65535 |
+| Pages with single wrong bits | 0 | 0 |
+
+The other pages hold new data: they were used while U-Boot and Linux started. From
+`0x50000000` to `0x58EFFFFF` every page was exact both times. The kernel's last
+message before the CPUs stopped is not in the log on the SSD: that is the gap this
+part closes. Not tested: a hot board (this one was at about 40 °C), and a power cut,
+after which the content is lost.
+
+So:
+
+- a kernel patch reserves the memory in the device tree, 512 KiB at `0x50000000`,
+  with error correction for a hot board;
 - `CONFIG_PSTORE_RAM=y` and `CONFIG_PSTORE_CONSOLE=y`, which keeps the console's
   messages and not only those of a crash the kernel noticed;
 - `systemd-pstore`, switched on in systemd's build, with `Storage=journal`: the
@@ -342,4 +356,3 @@ does not hold up the access point.
   `devctl-network`.
 - How the services are tied to their interfaces, as long as 6.5 holds.
 - How the turned-off access point is written, as long as it cannot start.
-- The memory's address and size in part 2.
