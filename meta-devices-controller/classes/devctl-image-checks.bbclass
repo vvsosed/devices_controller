@@ -46,6 +46,7 @@ devctl_image_checks() {
 	devctl_check_data_mountpoint
 	devctl_check_volatile_log
 	devctl_check_journal_on_data
+	devctl_check_pstore
 	devctl_check_one_log_daemon
 	devctl_check_no_plain_kernel
 	devctl_check_uboot_env_files
@@ -247,28 +248,57 @@ devctl_check_journal_on_data() {
 		devctl_check_failed "/var/log is not /var/volatile/log, where the journal is mounted: the journal would stay in RAM"
 	fi
 
-	# Another file that sets one of the three could win over ours.
+	devctl_check_only_setting journald.conf Storage=auto SystemMaxUse=500M SyncIntervalSec=1min
+}
+
+# devctl_check_only_setting <name>.conf <setting=value>...: no <name>.conf and no file
+# in <name>.conf.d, of systemd's or in /etc, sets one of these to another value. It
+# could win over ours.
+devctl_check_only_setting() {
+	conf_name=$1
+	shift
 	for dir in ${systemd_unitdir} ${sysconfdir}/systemd; do
-		devctl_check_journald_settings $dir/journald.conf
-		for conf in "$(devctl_image_path $dir/journald.conf.d)"/*.conf; do
-			devctl_check_journald_settings "$dir/journald.conf.d/$(basename "$conf")"
+		for conf in "$(devctl_image_path $dir)/$conf_name" "$(devctl_image_path $dir/$conf_name.d)"/*.conf; do
+			name=${conf#${IMAGE_ROOTFS}}
+			file=$(devctl_image_path "$name")
+			if [ ! -f "$file" ]; then
+				continue
+			fi
+			for setting in "$@"; do
+				other=$(grep -E "^[[:space:]]*${setting%%=*}[[:space:]]*=" "$file" | grep -Fvx "$setting" | tr '\n' ';' || true)
+				if [ -n "$other" ]; then
+					devctl_check_failed "$name has $other instead of $setting"
+				fi
+			done
 		done
 	done
 }
 
-# devctl_check_journald_settings <file in the image>: if the file exists, it sets
-# nothing that devctl_check_journal_on_data requires to another value.
-devctl_check_journald_settings() {
-	file=$(devctl_image_path "$1")
-	if [ ! -f "$file" ]; then
-		return 0
+# The kernel's messages from before a crash or a freeze: the kernel keeps them in RAM
+# (the kernel recipe checks that), and systemd-pstore.service puts them into the log
+# at the next start. Without the drop-in the service fails: it asks for a directory
+# in /var/lib, which cannot be written that early.
+devctl_check_pstore() {
+	devctl_check_lines ${systemd_unitdir}/pstore.conf.d/10-devctl-pstore.conf \
+		"[PStore]" "Storage=journal" "Unlink=yes"
+	devctl_check_lines ${systemd_system_unitdir}/systemd-pstore.service.d/10-devctl-no-state-directory.conf \
+		"[Service]" "StateDirectory="
+	devctl_check_only_setting pstore.conf Storage=journal Unlink=yes
+
+	if [ -x "$(devctl_image_path ${systemd_unitdir}/systemd-pstore)" ]; then
+		bbplain "devctl-image-checks: systemd-pstore: installed"
+	else
+		bbplain "devctl-image-checks: systemd-pstore: missing"
+		devctl_check_failed "${systemd_unitdir}/systemd-pstore is not in the image: nothing would copy the kernel's messages into the log"
 	fi
-	for setting in Storage=auto SystemMaxUse=500M SyncIntervalSec=1min; do
-		other=$(grep -E "^[[:space:]]*${setting%%=*}[[:space:]]*=" "$file" | grep -Fvx "$setting" | tr '\n' ';' || true)
-		if [ -n "$other" ]; then
-			devctl_check_failed "$1 has $other instead of $setting"
-		fi
-	done
+
+	wants=${sysconfdir}/systemd/system/sysinit.target.wants/systemd-pstore.service
+	if [ -f "$(devctl_image_path $wants)" ]; then
+		bbplain "devctl-image-checks: systemd-pstore.service: wanted by sysinit.target"
+	else
+		bbplain "devctl-image-checks: systemd-pstore.service: not wanted by sysinit.target"
+		devctl_check_failed "systemd-pstore.service does not run at startup: the kernel's messages would stay out of the log"
+	fi
 }
 
 # devctl_check_lines <file in the image> <line>...: the file exists and has each
