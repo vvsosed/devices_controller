@@ -4,7 +4,8 @@
 # enabled, the SPI flash is /dev/mtd0 for U-Boot's environment, the SDIO
 # controller of the Wi-Fi chip is enabled (driver: recipes-kernel/rtl8189fs),
 # the battery-backed clock module on I2C0 is rtc0, from which the kernel sets
-# the system time, and the CPU slows down when it is hot.
+# the system time, the CPU slows down when it is hot, and the kernel's messages
+# outlive a restart in a reserved piece of RAM.
 # The FIT image /boot/fitImage is made by oe-core's linux-yocto-fitimage recipe
 # from what this recipe deploys (kernel-fit-extra-artifacts, machine file).
 # Build-time assertions stop the build when any of that is missing from the
@@ -21,6 +22,7 @@ SRC_URI:append:orange-pi-zero-plus = " \
     file://0002-arm64-dts-orangepi-zero-plus-add-the-TinyRTC-clock-m.patch \
     file://0003-arm64-dts-orangepi-zero-plus-let-the-CPU-slow-down-w.patch \
     file://0004-wifi-mt7601u-do-not-warn-about-power-values-out-of-r.patch \
+    file://0005-arm64-dts-orangepi-zero-plus-keep-the-kernel-s-messa.patch \
 "
 
 # fdtget, for the device-tree assertion.
@@ -87,9 +89,12 @@ DEVCTL_REQUIRED_CONFIG:orange-pi-zero-plus = ' \
     CONFIG_NFT_NAT=m \
     CONFIG_NFT_MASQ=m \
     CONFIG_NFT_FIB_IPV4=m \
+    CONFIG_PSTORE=y \
+    CONFIG_PSTORE_RAM=y \
+    CONFIG_PSTORE_CONSOLE=y \
 '
 
-# --- Assertion: header USB ports, flash, Wi-Fi and clock module in the DT ----
+# --- Assertion: USB ports, flash, Wi-Fi, clock, kept messages in the DT ------
 # EHCI2, OHCI2, EHCI3, OHCI3: the ports on the 13-pin header (the SSD is on
 # one of them). SPI0, the controller of the flash: /dev/mtd0. MMC1, the SDIO
 # controller of the RTL8189FTV Wi-Fi chip (child node wifi@1). I2C0: the clock
@@ -114,6 +119,18 @@ DEVCTL_KERNEL_DT_STRINGS:orange-pi-zero-plus = " \
     /soc/i2c@1c2ac00/rtc@68:compatible=dallas,ds1307 \
     /aliases:rtc0=/soc/i2c@1c2ac00/rtc@68 \
     /aliases:rtc1=/soc/rtc@1f00000 \
+    /reserved-memory/ramoops@50000000:compatible=ramoops \
+"
+# <node>:<property>=<hex>[,<hex>]. The memory that keeps the kernel's messages over
+# a restart. The place was tested on the board (the access point's design, section
+# 7): U-Boot and the starting kernel leave it alone. The kernel, the device tree
+# and the FIT have to stay below it.
+DEVCTL_KERNEL_DT_NUMBERS ??= ""
+DEVCTL_KERNEL_DT_NUMBERS:orange-pi-zero-plus = " \
+    /reserved-memory/ramoops@50000000:reg=50000000,80000 \
+    /reserved-memory/ramoops@50000000:console-size=40000 \
+    /reserved-memory/ramoops@50000000:record-size=10000 \
+    /reserved-memory/ramoops@50000000:ecc-size=10 \
 "
 
 do_devctl_dtb_assert() {
@@ -134,6 +151,16 @@ do_devctl_dtb_assert() {
         rest=${entry#*:}
         prop=${rest%%=*}
         value=$(fdtget -t s "$dtb" $node $prop 2>&1) || true
+        bbplain "devctl-dtb-assert: $node $prop: $value"
+        if [ "$value" != "${rest#*=}" ]; then
+            wrong="$wrong $entry"
+        fi
+    done
+    for entry in ${DEVCTL_KERNEL_DT_NUMBERS}; do
+        node=${entry%%:*}
+        rest=${entry#*:}
+        prop=${rest%%=*}
+        value=$(fdtget -t x "$dtb" $node $prop 2>&1 | tr ' ' ',') || true
         bbplain "devctl-dtb-assert: $node $prop: $value"
         if [ "$value" != "${rest#*=}" ]; then
             wrong="$wrong $entry"

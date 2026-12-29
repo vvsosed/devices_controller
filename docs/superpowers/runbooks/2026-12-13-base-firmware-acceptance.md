@@ -2321,6 +2321,90 @@ phones of the owner on the access point and the serial console recorded: 20 roun
 - The kernel's only message in that time: `hrtimer: interrupt took 630646 ns`, once,
   in round 1.
 
+### 3.27 The kernel's messages survive a crash
+
+This step needs an image built at or after the commit
+`systemd: put the kernel's kept messages into the log`, and an update that is
+confirmed (`fw_printenv upgrade_available` says `0`): parts 3 and 4 are starts that
+would count in a trial. Over SSH, with the serial console connected. Parts 3 and 4
+hang the SSH session (leave it with `Enter`, `~`, `.`).
+
+After every restart, these commands show what this start found. The second prints all
+kept records one after the other, `console-ramoops-0` first; each ends with a line that
+starts with `ECC:`.
+
+```
+# journalctl -b -t systemd-pstore --no-pager
+# journalctl -b -t systemd-pstore -o cat --output-fields=FILE --no-pager > /run/kept.txt; wc -l /run/kept.txt
+# grep -n -e devctl-test -e 'Kernel panic' -e 'Restarting system' -e '^ECC:' /run/kept.txt
+# systemctl is-system-running --wait; systemctl --failed --no-legend; ls /sys/fs/pstore
+```
+
+**Must see, each time.** `running`, no failed unit, and nothing in `/sys/fs/pstore`: what
+was copied is deleted there. `ECC: No errors detected`; if it says
+`ECC: N Corrected bytes, M unrecoverable blocks`, write the numbers into the result.
+
+**1. The memory.**
+
+```
+# dmesg | grep ramoops
+# grep 50000000 /proc/iomem
+# systemctl is-enabled systemd-pstore; systemctl --failed --no-legend
+```
+
+**Must see.** `ramoops: using 0x80000@0x50000000, ecc: 16`. A line
+`50000000-5007ffff : reserved`. `enabled`, no failed unit. Lines like
+`ramoops: error in header, 5` and `ramoops: uncorrectable error in header` are normal
+after the power was off or the older slot ran: there was nothing to read.
+
+**2. A normal restart.** `# reboot`, then the commands above.
+
+**Must see.** `PStore console-ramoops-0.` and no `dmesg-ramoops`. The last message before
+the `ECC:` line is `reboot: Restarting system`, which `journalctl -k -b -1` does not have.
+
+**3. A crash the kernel notices.** As in 4.13, with a line of our own before it:
+
+```
+# sync; echo devctl-test-3 > /dev/kmsg; echo c > /proc/sysrq-trigger
+```
+
+**Must see.** A restart after about 10 seconds. Then both `PStore console-ramoops-0.` and
+`PStore dmesg-ramoops-0.`; the `grep` shows `devctl-test-3`,
+`Kernel panic - not syncing: sysrq triggered crash` and the `ECC:` line twice, in this
+order.
+
+**4. A stop the kernel does not notice.** As in 3.16:
+
+```
+# sync; echo devctl-test-4 > /dev/kmsg; kill -SEGV 1
+```
+
+**Must see.** A restart by the watchdog within about 30 seconds. Then only
+`PStore console-ramoops-0.`, with `devctl-test-4` a few lines before the `ECC:` line.
+
+**5. Without power.** `# poweroff`, unplug the board for a minute, plug it in again.
+
+**Must see.** A normal start. `-- No entries --` for the first command.
+
+**Result:** PASS, image of `6630b85` in slot A, 2026-12-29, run by Claude Code over SSH
+with the serial console recorded; the owner cut the power in part 5. After every start
+`running`, no failed unit, `/sys/fs/pstore` empty; `ECC: No errors detected` for every
+record. The board was at about 44 °C before the update; a hot board was not tested.
+
+- Part 1, the first start after the update from slot B: `using 0x80000@0x50000000, ecc:
+  16`, `50000000-5007ffff : reserved`, `enabled`, `-- No entries --`. Three lines
+  `error in header` and one `uncorrectable error in header` before it.
+- Part 2: `PStore console-ramoops-0.` only, 438 lines from the kernel's first one to
+  `reboot: Restarting system`. The log of that start does not have this last line.
+- Part 3: restart 11.3 s after the panic line. Both records, each with `devctl-test-3`,
+  the panic line and the call trace. The first begins 8 s into its start, at the copying.
+  The log of that start has the panic line too, but nothing after it.
+- Part 4: restart 16.8 s after `devctl-test-4`. `PStore console-ramoops-0.` only, ending
+  with `devctl-test-4` and `watchdog: watchdog0: watchdog did not stop!`.
+- Part 5: `-- No entries --`; five lines `uncorrectable error in header`. 9.5 minutes
+  from `reboot: Power down` to `U-Boot SPL`; how much of that the board was unplugged
+  was not measured.
+
 ---
 
 ## Gate 3 summary
@@ -2353,6 +2437,7 @@ phones of the owner on the access point and the serial console recorded: 20 roun
 | 3.24 A device on the access point: address, internet, SSH from both networks | PASS, image of `4e0c15a`; by the owner and by Claude Code over SSH |
 | 3.25 Router and dongle go away and come back; a start without the dongle | PASS, image of `4e0c15a`; one USB port only; the router came back on channel 1 |
 | 3.26 One hour of load with two devices: `PASS`, no restart | PASS, image of `4e0c15a`: 20 rounds, 2600 of 2600 pings, no restart; run by Claude Code over SSH, serial console recorded on the PC |
+| 3.27 The kernel's messages from before a restart, a crash and a freeze are in the log; none after a power cut | PASS, image of `6630b85`; run by Claude Code over SSH, power cut by the owner |
 
 ---
 
