@@ -438,10 +438,10 @@ and says what was not recorded.
 
 ## The two Wi-Fi networks
 
-**Not yet verified on hardware**: the runbook's steps 3.23 to 3.26 and 4.15 have no
-result yet. What was tried on the board before is in the design,
-`docs/superpowers/specs/2026-12-29-wifi-access-point-design.md`, section 3; NAT and
-the DNS for the devices were not part of that.
+On the board: runbook 3.23 to 3.25 (2026-12-29, the results are there). **Not yet
+verified**: an hour of load with this image (3.26) and the way back to the older slot
+(4.15) have no result yet. The reasons for this arrangement, and what was tried before,
+are in the design, `docs/superpowers/specs/2026-12-29-wifi-access-point-design.md`.
 
 | | `home0` | `ap0` |
 |---|---|---|
@@ -452,7 +452,8 @@ the DNS for the devices were not part of that.
 | Channel | the router's | 1 |
 
 Both are 2.4 GHz only. Set the router to a fixed channel far from 1, such as 11: on
-"automatic" it can move next to the board's.
+"automatic" it can move next to the board's, and on the bench it did when it was
+switched off and on.
 
 **A device on the access point** (a sensor, a phone) gets an address from
 `192.168.77.100` to `.199`; `.2` to `.99` are free for devices with a fixed one. It

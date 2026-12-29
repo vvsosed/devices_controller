@@ -2232,8 +2232,8 @@ step cuts SSH over the home network.
    `# date; until ping -c 1 -W 1 $(ip -4 route show default dev home0 | awk '{print $3; exit}') >/dev/null 2>&1; do sleep 1; done; date`
    (stop it with `Ctrl-C` after five minutes).
 3. Pull the dongle out, wait ten seconds, put it back, and wait until
-   `networkctl list --no-pager` shows `home0` as `routable`. Three times, another
-   USB port once.
+   `networkctl list --no-pager` shows `home0` as `routable`. Three times, once in
+   another USB port if one is free.
 4. `# reboot` with the dongle pulled out. After the start:
    `# journalctl -b -o cat --no-pager | grep 'Startup finished'; systemctl --failed --no-legend; systemctl is-system-running`.
    Then put the dongle in.
@@ -2248,7 +2248,21 @@ step cuts SSH over the home network.
   seconds (90 seconds more is the fault this step looks for), no failed unit, and the
   access point is there. The dongle put in later joins by itself.
 
-**Result:** ______________
+**Result:** PASS, image of `4e0c15a`, 2026-12-29; router and dongle by the owner, the
+rest by Claude Code from the journal and on the serial console. The phone stayed
+connected through the router's outage and three pulls of the dongle: one connection of
+more than an hour.
+
+- Router switched off and on: `home0` was back 2 min 16 s after it was lost, the
+  router's own start included, and half a minute before the PC.
+- Dongle pulled out three times (10, 32 and 77 s): an address 3 s after it was put
+  back each time. Always the same USB port, there is no other free one.
+- Start without the dongle: 14.5 s, the one before 14.7 s; no failed unit, `running`,
+  `wpa_supplicant@home0` inactive, `ap0` up with its address. Put in later, the dongle
+  had `home0` connected 5 s afterwards. The phone had not joined again 50 s after this
+  start; the owner then connected it by hand.
+- The router came back on channel 1, the access point's own (it was on 11 before): its
+  channel is on "automatic".
 
 ### 3.26 One hour of load on both adapters
 
@@ -2324,7 +2338,7 @@ the start of the test: the board did not restart. If it did, keep the recording.
 | 3.22 The log is on the SSD and survives a normal and a sudden restart; without `/data`, or with a failed mount (both simulated), it stays in RAM | PASS; part 5 (the other slot's starts after the next update) is open |
 | 3.23 The two networks: `home0` on the home network, `ap0` on channel 1 | PASS, image of `4e0c15a`; run by Claude Code over SSH |
 | 3.24 A device on the access point: address, internet, SSH from both networks | PASS, image of `4e0c15a`; by the owner and by Claude Code over SSH |
-| 3.25 Router and dongle go away and come back; a start without the dongle | |
+| 3.25 Router and dongle go away and come back; a start without the dongle | PASS, image of `4e0c15a`; one USB port only; the router came back on channel 1 |
 | 3.26 One hour of load with two devices: `PASS`, no restart | |
 
 ---
