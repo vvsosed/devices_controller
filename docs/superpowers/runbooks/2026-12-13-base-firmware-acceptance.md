@@ -2132,8 +2132,8 @@ moved to the SSD.
 
 **Result:** parts 1 to 4 PASS (2026-12-27, run by Claude Code over SSH from the
 PC, the serial console recorded meanwhile; the image built from the change that
-added this step, installed by update into slot A and confirmed). Part 5 is open: it
-needs the next update.
+added this step, installed by update into slot A and confirmed). Part 5 PASS
+(2026-12-29, after the update to slot B, read there): 11 starts, 8 of slot A and 3 of B.
 Part 1: the mount as described, `max 500M`, 10.1 MB in use, one directory, `0`, no
 failed unit. Part 2: on the serial console
 `Unmounted Journal on the persistent partition.`, then `Unmounted /data.`, no
@@ -2348,7 +2348,7 @@ phones of the owner on the access point and the serial console recorded: 20 roun
 | 3.19 One log daemon; quiet Wi-Fi driver (level `0`) | PASS, image of `5a68abd`: level 0, 581 lines, 0 `RTW` (journal, `dmesg`, serial console), no second copies, neither daemon. Before it, PASS against the level-`2` Must-see, image of `3ec1bbb`: 687 lines, 84 `RTW`, no second copies, level 2, neither daemon (`70b4523`: 2445, 1492, copies, level 4, both) |
 | 3.20 Administration tools: tmux, nano, curl, rsync; no vi | PASS, image of `99ffe2c`: over SSH, from the PC (rsync) and on the serial console (`vt220`, nano) |
 | 3.21 CPU speeds at rest and under load; slows down at a simulated 82 °C and recovers; 4000 changes of speed; ten restarts | PASS, with a simulated temperature |
-| 3.22 The log is on the SSD and survives a normal and a sudden restart; without `/data`, or with a failed mount (both simulated), it stays in RAM | PASS; part 5 (the other slot's starts after the next update) is open |
+| 3.22 The log is on the SSD and survives a normal and a sudden restart; without `/data`, or with a failed mount (both simulated), it stays in RAM | PASS |
 | 3.23 The two networks: `home0` on the home network, `ap0` on channel 1 | PASS, image of `4e0c15a`; run by Claude Code over SSH |
 | 3.24 A device on the access point: address, internet, SSH from both networks | PASS, image of `4e0c15a`; by the owner and by Claude Code over SSH |
 | 3.25 Router and dongle go away and come back; a start without the dongle | PASS, image of `4e0c15a`; one USB port only; the router came back on channel 1 |
@@ -3646,7 +3646,16 @@ network over the built-in adapter, as before, and has an address on `wlan0`; no 
 unit. SSH to `devices-controller-<id>.local` works. After the way back, 3.23's
 `networkctl` and `ip` lines again.
 
-**Result:** ______________
+**Result:** PASS, 2026-12-29, run by Claude Code over SSH and on the serial console from
+the PC; slot B has the image of `4e0c15a`, slot A the one before it.
+
+- Slot A: `devctl.slot=A`, `1`, an address on `wlan0` (-56 dBm), `running`, no failed
+  unit; SSH by name, and the router answered 5 of 5 pings. The dongle stayed plugged in:
+  this image has no driver for it.
+- Back on slot B: `ap0` and `home0` `routable` and `configured`, `192.168.77.1` on
+  `ap0`, an address on `home0`, `running`, no failed unit; SSH by name. The
+  PC saw the access point on channel 1; no phone had joined it again by itself two
+  minutes after this start.
 
 ---
 
@@ -3668,7 +3677,7 @@ unit. SSH to `devices-controller-<id>.local` works. After the way back, 3.23's
 | 4.12 Damaged data: degraded trial not confirmed, the board restarts by itself, back to B on the fourth start (starts of A seen) | PASS: three degraded starts of A restarted by `confirm-boot` (bootcount 1, 2, 3), back to B on the fourth with no restart after it; recovered with a new `data`; run after 4.13 by Claude Code over SSH and on the serial console from the PC |
 | 4.13 Panic: restart after ~10 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart | PASS on the restarts: panic restart after 11.2 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart after 16.7 s; not on the console: `sysrq: Trigger a crash` (cause not established) and systemd's `Freezing execution.`; run before 4.12 by Claude Code over SSH |
 | 4.14 SWUpdate's own folder: no `check_tmpdir` warning, paths under `/run/devctl-update/tmp`, folder removed | PASS on what was recorded (`912550a`, run before 4.4): folder removed, confirmed on A and then on B; no warning and the paths under `/run/devctl-update/tmp` seen on 4.4's first update (same `devctl-update`); 4.14's own update output not recorded |
-| 4.15 The older slot joins the home network over the built-in adapter | |
+| 4.15 The older slot joins the home network over the built-in adapter | PASS, and both networks up again after the way back; run by Claude Code over SSH and on the serial console |
 
 ---
 
