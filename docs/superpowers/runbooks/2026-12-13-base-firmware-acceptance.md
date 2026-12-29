@@ -2386,10 +2386,10 @@ order.
 
 **Must see.** A normal start. `-- No entries --` for the first command.
 
-**Result:** parts 1 to 4 PASS, image of `6630b85` in slot A, 2026-12-29, run by Claude
-Code over SSH with the serial console recorded. After every start `running`, no failed
-unit, `/sys/fs/pstore` empty; `ECC: No errors detected` for every record. The board was
-at about 44 °C before the update.
+**Result:** PASS, image of `6630b85` in slot A, 2026-12-29, run by Claude Code over SSH
+with the serial console recorded; the owner cut the power in part 5. After every start
+`running`, no failed unit, `/sys/fs/pstore` empty; `ECC: No errors detected` for every
+record. The board was at about 44 °C before the update; a hot board was not tested.
 
 - Part 1, the first start after the update from slot B: `using 0x80000@0x50000000, ecc:
   16`, `50000000-5007ffff : reserved`, `enabled`, `-- No entries --`. Three lines
@@ -2401,7 +2401,9 @@ at about 44 °C before the update.
   The log of that start has the panic line too, but nothing after it.
 - Part 4: restart 16.8 s after `devctl-test-4`. `PStore console-ramoops-0.` only, ending
   with `devctl-test-4` and `watchdog: watchdog0: watchdog did not stop!`.
-- Part 5: not run yet.
+- Part 5: `-- No entries --`; five lines `uncorrectable error in header`. 9.5 minutes
+  from `reboot: Power down` to `U-Boot SPL`; how much of that the board was unplugged
+  was not measured.
 
 ---
 
@@ -2435,7 +2437,7 @@ at about 44 °C before the update.
 | 3.24 A device on the access point: address, internet, SSH from both networks | PASS, image of `4e0c15a`; by the owner and by Claude Code over SSH |
 | 3.25 Router and dongle go away and come back; a start without the dongle | PASS, image of `4e0c15a`; one USB port only; the router came back on channel 1 |
 | 3.26 One hour of load with two devices: `PASS`, no restart | PASS, image of `4e0c15a`: 20 rounds, 2600 of 2600 pings, no restart; run by Claude Code over SSH, serial console recorded on the PC |
-| 3.27 The kernel's messages from before a restart, a crash and a freeze are in the log; none after a power cut | |
+| 3.27 The kernel's messages from before a restart, a crash and a freeze are in the log; none after a power cut | PASS, image of `6630b85`; run by Claude Code over SSH, power cut by the owner |
 
 ---
 

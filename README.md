@@ -585,8 +585,8 @@ the log is in RAM, as `/data` is not there. The settings are in
 
 When the kernel crashes or stops, the program that writes the log stops with it. So
 the kernel also writes its messages to 512 KiB of RAM that keep their content over a
-restart, and the next start copies them into the log (runbook 3.27; not yet verified
-on hardware):
+restart, and the next start copies them into the log (runbook 3.27: a normal restart, a
+crash and a freeze):
 
 ```sh
 journalctl -t systemd-pstore        # the starts that found kept messages
