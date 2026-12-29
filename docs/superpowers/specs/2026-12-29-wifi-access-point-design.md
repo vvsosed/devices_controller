@@ -1,6 +1,6 @@
 # Wi-Fi access point and dongle — design
 
-Date: 2026-12-29. Status: draft, for the owner's approval.
+Date: 2026-12-29. Status: approved by the owner on 2026-12-29.
 Size: a project, in two parts that can be built and installed one after the
 other. It changes the network part of the base firmware
 (`2026-12-13-base-firmware-design.md`, section 8.6).
