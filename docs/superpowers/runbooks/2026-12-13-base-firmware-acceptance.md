@@ -2210,7 +2210,13 @@ name on the home network. The phone's address is between `192.168.77.100` and
 `192.168.77.199`. After the restart of networkd both interfaces are as before and
 the second page opens; the phone did not have to be joined again.
 
-**Result:** ______________
+**Result:** PASS, image of `4e0c15a`, 2026-12-29. By the owner: a phone without mobile
+data joined, and new web pages opened before and after the restart of networkd. By
+Claude Code over SSH: the phone's address was `.113`; the restart left both interfaces
+as before, and the phone's connection was the one from before it. With the PC on the
+access point (`.132`): SSH by address (same host key) and by name, which leads to
+`192.168.77.1` there; DNS and a web page over the board. SSH by name from the home
+network.
 
 ### 3.25 The router and the dongle go away
 
@@ -2317,7 +2323,7 @@ the start of the test: the board did not restart. If it did, keep the recording.
 | 3.21 CPU speeds at rest and under load; slows down at a simulated 82 °C and recovers; 4000 changes of speed; ten restarts | PASS, with a simulated temperature |
 | 3.22 The log is on the SSD and survives a normal and a sudden restart; without `/data`, or with a failed mount (both simulated), it stays in RAM | PASS; part 5 (the other slot's starts after the next update) is open |
 | 3.23 The two networks: `home0` on the home network, `ap0` on channel 1 | PASS, image of `4e0c15a`; run by Claude Code over SSH |
-| 3.24 A device on the access point: address, internet, SSH from both networks | |
+| 3.24 A device on the access point: address, internet, SSH from both networks | PASS, image of `4e0c15a`; by the owner and by Claude Code over SSH |
 | 3.25 Router and dongle go away and come back; a start without the dongle | |
 | 3.26 One hour of load with two devices: `PASS`, no restart | |
 
