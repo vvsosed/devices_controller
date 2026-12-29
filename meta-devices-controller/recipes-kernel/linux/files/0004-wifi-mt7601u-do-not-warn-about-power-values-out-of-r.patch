@@ -1,0 +1,33 @@
+From e8ba183cfe308bec6c3181101b9e4eb8a7633378 Mon Sep 17 00:00:00 2001
+From: Devices Controller <devnull@localhost>
+Date: Tue, 29 Dec 2026 11:58:08 +0200
+Subject: [PATCH] wifi: mt7601u: do not warn about power values out of range
+
+Some MT7601U dongles store transmit power values in their EEPROM that do
+not fit the 6 bits the driver uses. s6_validate() cuts them to 6 bits, and
+prints a full warning with a stack trace each time: 16 traces, about 750
+lines, whenever such a dongle starts. Nobody can act on them, and they
+hide real errors on the serial console and in the log.
+
+Keep the cut, drop the warning.
+
+Upstream-Status: Pending
+---
+ drivers/net/wireless/mediatek/mt7601u/eeprom.h | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/drivers/net/wireless/mediatek/mt7601u/eeprom.h b/drivers/net/wireless/mediatek/mt7601u/eeprom.h
+index 4d3fd49f2..bebfe1e65 100644
+--- a/drivers/net/wireless/mediatek/mt7601u/eeprom.h
++++ b/drivers/net/wireless/mediatek/mt7601u/eeprom.h
+@@ -115,7 +115,6 @@ int mt7601u_eeprom_init(struct mt7601u_dev *dev);
+ 
+ static inline u32 s6_validate(u32 reg)
+ {
+-	WARN_ON(reg & ~GENMASK(5, 0));
+ 	return reg & GENMASK(5, 0);
+ }
+ 
+-- 
+2.56.1
+
