@@ -763,7 +763,7 @@ devctl_check_network() {
 		devctl_check_started_by_interface $interface
 	done
 	devctl_check_lines ${sysconfdir}/wpa_supplicant/wpa_supplicant-ap0.conf "    mode=2" "    frequency=2412" \
-		"    key_mgmt=WPA-PSK" "    proto=RSN" "    pairwise=CCMP" "    group=CCMP"
+		"    key_mgmt=WPA-PSK" "    proto=RSN" "    pairwise=CCMP" "    group=CCMP" "    wps_disabled=1"
 	link=$(devctl_image_path_nofollow ${sysconfdir}/systemd/system/wpa_supplicant@wlan0.service)
 	target=none
 	if [ -L "$link" ]; then

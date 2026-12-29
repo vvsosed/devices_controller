@@ -10,7 +10,8 @@
 # country, ssid and psk lines, and exactly one network={ line.)
 #
 # frequency: channel 1, as far as possible from the home router's (11).
-# WPA2 with AES only.
+# WPA2 with AES only, and no WPS (joining by a button or a PIN instead of the
+# password), which wpa_supplicant offers unless it is turned off here.
 ctrl_interface=/run/wpa_supplicant
 ctrl_interface_group=0
 update_config=1
@@ -25,4 +26,5 @@ network={
     proto=RSN
     pairwise=CCMP
     group=CCMP
+    wps_disabled=1
 }

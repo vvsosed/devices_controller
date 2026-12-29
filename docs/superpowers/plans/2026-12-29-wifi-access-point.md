@@ -248,8 +248,10 @@ new design), create `docs/superpowers/runbooks/wifi-load-test.sh`.
 
 - [ ] The owner adds `AP_SSID` and `AP_PSK` to `wifi-credentials.env`. Without them the
   image is built with the access point off.
-- [ ] `make build`. Expected: every check passes and no warning about missing
-  credentials.
+- [ ] `make build`. Expected: every check passes, and the log of the run that makes the
+  root file system has the line `wpa_supplicant-ap0.conf: no placeholder network
+  CHANGE_ME`. That there is no warning about missing credentials proves nothing: a run
+  that takes the recipe from the cache does not print it.
 - [ ] Review of the whole branch by a fresh reviewer (Fable), with the spec, this plan
   and its Review focus. Fix, build again.
 - [ ] **Ask the owner**, then: list the files changed in the board's `/etc` (names only)

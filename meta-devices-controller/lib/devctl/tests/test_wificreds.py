@@ -191,7 +191,8 @@ class AccessPointTest(unittest.TestCase):
     def test_template(self):
         out = render(self.template, {**OK, **AP}, "AP")
         self.assertEqual(network_block(out), ["mode=2", 'ssid="a"', 'psk="abcdefgh"', "frequency=2412",
-                                              "key_mgmt=WPA-PSK", "proto=RSN", "pairwise=CCMP", "group=CCMP"])
+                                              "key_mgmt=WPA-PSK", "proto=RSN", "pairwise=CCMP", "group=CCMP",
+                                              "wps_disabled=1"])
         self.assertIn("country=DE", out.splitlines())
         self.assertNotIn("@", "".join(line for line in out.splitlines() if not line.startswith("#")))
 

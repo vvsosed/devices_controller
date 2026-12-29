@@ -2163,11 +2163,13 @@ was built with `AP_SSID` and `AP_PSK` in the credentials file.
 
 **Must see**
 
-- `networkctl`: `home0` `routable`, `ap0` `routable` (or `no-carrier` or `degraded`
-  until a device has joined), both `configured`; the built-in adapter's first
+- `networkctl`: `home0` `routable` and `configured`; `ap0` `routable` and `configured`
+  (if it shows `no-carrier` until a device has joined, it is `configuring` and has no
+  address until then: let a device join and look again); the built-in adapter's first
   interface, as a rule `wlan0`, `off` and `unmanaged`.
 - `ip`: an address of the home network on `home0`; `192.168.77.1/24` on `ap0`.
-- `1`; then `wpa_state=COMPLETED`, `mode=AP`, `freq=2412`, `key_mgmt=WPA2-PSK`.
+- `1`; then, in any order, `wpa_state=COMPLETED`, `mode=AP`, `freq=2412`,
+  `key_mgmt=WPA2-PSK`.
 - `ip_forward` is `1`.
 - `masked`; then `active` twice.
 - No failed unit, `running`, and `0` lines from `dmesg`.
@@ -2261,13 +2263,17 @@ $ ssh -i devctl-<id>-id_ed25519 root@devices-controller-<id>.local
 **Do, on the board:**
 
 ```
-# systemd-run --unit=wifi-load-test sh /run/wifi-load-test.sh 20 http://<PC>:18080/file
+# systemd-run --collect --unit=wifi-load-test sh /run/wifi-load-test.sh 20 http://<PC>:18080/file
 # journalctl -fu wifi-load-test
 ```
 
-The test runs as a service, so it goes on when the SSH session ends. What it does and
+The test runs as a service, so it goes on when the SSH session ends. `--collect` lets
+it be started again after a `FAIL`, and leaves no failed unit behind. What it does and
 when it fails is at the top of the script. Stop it early with
 `# systemctl stop wifi-load-test`.
+
+If the first `heavy` line says `loaded 1 of 2 devices`, one device answers no ping:
+the test will fail, so stop it and look at that device.
 
 **Must see.** 20 rounds, each `heavy` line with every device loaded (`loaded 2 of 2
 devices`), and the last line `PASS`. On the serial console no `U-Boot SPL` line after

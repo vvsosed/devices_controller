@@ -6,28 +6,31 @@
 # It loads both adapters at once: every device on the access point (ap0) with
 # large pings, the home connection (home0) with pings to the router and
 # downloads from the PC. A round takes about three minutes; 20 take an hour:
-#   heavy       four ping streams, shared among the devices, while the board
-#               pings the router and downloads twice;
+#   heavy       at least four ping streams, as many to each device, while the
+#               board pings the router and downloads twice;
 #   disconnect  under the same load the board throws every device off the
 #               access point; each has to come back by itself;
-#   light       one ping a second to the router, then a small download;
+#   light       one ping a second to the router, then a slow download;
 #   rest        nothing.
 # It changes no setting. Each part's line goes to the output and to the serial
 # console, where the last one stays readable if the board restarts by itself.
 # No address of a device or of the home network is printed.
+# The devices are those on the access point at the start: one that leaves for
+# good fails the test, one that joins later is not looked at.
 #
 # The last line is "PASS" or "FAIL: <what>" (exit status 0 or 1; 2: the test
 # could not start). It fails when
 #   - less than 99 % of the pings to the router were answered,
-#   - a device was not back 60 seconds after it was thrown off,
+#   - less than 80 % of the downloads brought any data,
+#   - a device did not answer a ping, in ten tries,
+#   - a device had no new connection 60 seconds after it was thrown off; one
+#     that was not thrown off at all counts too: its connection is the old one,
 #   - at the end more than 10 MB less memory is free than after round 2,
-#   - the kernel printed WARNING:, BUG: or Oops,
-#   - wpa_supplicant refused to throw a device off.
+#   - the kernel printed WARNING:, BUG: or Oops, or a USB device went away.
 
 AP=${AP:-ap0}
 HOME_IF=${HOME_IF:-home0}
 CONSOLE=${CONSOLE:-/dev/ttyS0}
-KMSG=${KMSG:-/dev/kmsg}
 MEMINFO=${MEMINFO:-/proc/meminfo}
 THERMAL=${THERMAL:-/sys/class/thermal/thermal_zone0/temp}
 # Seconds: the load of a heavy part, the wait for a device, light, rest.
@@ -84,11 +87,10 @@ load() {
 	done
 }
 
-# start_load <seconds>: four streams, shared among the devices in
-# $work/devices that have an address; one each when there are more than four.
+# start_load <seconds>: one stream to each device, and again until there are
+# four or more.
 start_load() {
-	addresses=$(awk 'NF > 1 { print $2 }' "$work/devices")
-	[ -n "$addresses" ] || return 0
+	addresses=$(awk '{ print $2 }' "$work/devices")
 	streams=0
 	while [ "$streams" -lt 4 ]; do
 		for address in $addresses; do
@@ -115,14 +117,18 @@ router() {
 	router_said="router answered ${got:-0} of $1"
 }
 
-# download <curl options>: one download over the home connection; prints its
-# speed, or that it failed. One that the time limit ends is no failure.
+# download <curl options>: one download over the home connection; add to the
+# totals and leave its speed, or "failed", in $download_said. One that the time
+# limit ends (28) is no failure if data came.
 download() {
-	speed=$(curl -s -f --interface "$HOME_IF" -o /dev/null -w '%{speed_download}' "$@" "$url")
+	result=$(curl -s -f --interface "$HOME_IF" -o /dev/null -w '%{size_download} %{speed_download}' "$@" "$url")
 	case $? in
-		0 | 28) echo "$speed" | awk '{ printf "%.1f Mbit/s\n", $1 * 8 / 1000000 }' ;;
-		*) echo "failed" ;;
+		0 | 28) ;;
+		*) result="0 0" ;;
 	esac
+	download_said=$(echo "$result" | awk '{ if ($1 > 0) printf "%.1f Mbit/s\n", $2 * 8 / 1000000; else print "failed" }')
+	downloads=$((downloads + 1))
+	[ "$download_said" = failed ] || downloads_good=$((downloads_good + 1))
 }
 
 free_kb() { awk '/^MemAvailable:/ { print $2 }' "$MEMINFO"; }
@@ -134,13 +140,48 @@ temperature() {
 
 add_failure() { failures="$failures${failures:+; }$1"; }
 
-# missing: how many devices of $work/devices are not on the access point.
+# answers <address>: the device answers a ping. A telephone that sleeps may
+# need several.
+answers() {
+	tries=0
+	until ping -c 1 -W 2 -I "$AP" "$1" > /dev/null 2>&1; do
+		tries=$((tries + 1))
+		[ "$tries" -lt 10 ] || return 1
+	done
+}
+
+# ask_devices: ping each device, add the silent ones to the total and leave
+# the number of those that answered in $answered.
+ask_devices() {
+	answered=0
+	while read -r _ address; do
+		if answers "$address"; then
+			answered=$((answered + 1))
+		else
+			silent=$((silent + 1))
+		fi
+	done < "$work/devices"
+}
+
+# connected_since <MAC address> <seconds>: the device has a complete connection
+# (AUTHORIZED: the key exchange is over) that is not older than that. "iw" would
+# not do: it lists a device before the key exchange. And the "OK" of "wpa_cli
+# deauthenticate" says nothing: it comes when the driver did nothing, too.
+connected_since() {
+	wpa_cli -i "$AP" sta "$1" | awk -v max="$2" '
+		/^flags=.*\[AUTHORIZED\]/ { complete = 1 }
+		/^connected_time=/ { sub(/^connected_time=/, ""); age = $0; known = 1 }
+		END { exit !(complete && known && age + 0 <= max + 0) }'
+}
+
+# missing: how many devices have no connection made after $thrown. A second is
+# added because both times are whole seconds.
 missing() {
-	iw dev "$AP" station dump | awk '/^Station/ { print $2 }' > "$work/now"
-	awk -v now="$work/now" '
-		BEGIN { while ((getline mac < now) > 0) here[mac] = 1 }
-		!($1 in here) { n++ }
-		END { print n + 0 }' "$work/devices"
+	n=0
+	while read -r mac _; do
+		connected_since "$mac" $(($(uptime_s) - thrown + 1)) || n=$((n + 1))
+	done < "$work/devices"
+	echo "$n"
 }
 
 # --- Start --------------------------------------------------------------------
@@ -160,25 +201,22 @@ gateway=$(ip -4 route show default dev "$HOME_IF" 2>/dev/null | awk '{ print $3;
 [ -n "$gateway" ] || cannot "$HOME_IF has no route to a router"
 devices > "$work/devices"
 [ -s "$work/devices" ] || cannot "no device is on the access point $AP"
-awk 'NF > 1 { found = 1 } END { exit !found }' "$work/devices" ||
-	cannot "the board knows no address of a device on $AP: open a web page on it first"
-curl -s -f --interface "$HOME_IF" -m 10 -r 0-999 -o /dev/null "$url"
-case $? in
-	0 | 28) ;;
-	*) cannot "the file on the PC cannot be downloaded over $HOME_IF" ;;
-esac
+awk 'NF < 2 { bad = 1 } END { exit bad }' "$work/devices" ||
+	cannot "the board does not know the address of every device on $AP: open a web page on each first"
+download -m 5
+[ "$download_said" != failed ] || cannot "the file on the PC cannot be downloaded over $HOME_IF"
 
-# Only the kernel's messages after this line count.
-marker="wifi-load-test $$ started"
-echo "$marker" > "$KMSG" 2>/dev/null || :
-
+started=$(date +%s)
+count=$(grep -c . "$work/devices")
 sent_total=0
 got_total=0
+downloads=0
+downloads_good=0
 memory_before=""
 failures=""
 not_back=0
-refused=0
-say "start: $rounds rounds, devices on the access point: $(grep -c . "$work/devices"), $(free_kb) kB free, $(temperature)"
+silent=0
+say "start: $rounds rounds, devices on the access point: $count, $(free_kb) kB free, $(temperature)"
 
 # --- Rounds -------------------------------------------------------------------
 
@@ -186,44 +224,40 @@ round=0
 while [ "$round" -lt "$rounds" ]; do
 	round=$((round + 1))
 
-	devices > "$work/devices"
-	count=$(grep -c . "$work/devices")
-	addressed=$(awk 'NF > 1' "$work/devices" | grep -c .)
+	ask_devices
 	start_load "$HEAVY"
 	router 40 0.1
-	first=$(download -m 10)
-	second=$(download -m 10)
+	download -m 10
+	first=$download_said
+	download -m 10
 	wait_load
-	say "round $round heavy: loaded $addressed of $count devices; $router_said; downloads $first, $second; $(temperature)"
+	say "round $round heavy: loaded $answered of $count devices; $router_said; downloads $first, $download_said; $(temperature)"
 
-	if [ "$count" -gt 0 ]; then
-		start_load 9
-		sleep 3
-		while read -r mac address; do
-			[ "$(wpa_cli -i "$AP" deauthenticate "$mac")" = OK ] || refused=$((refused + 1))
-		done < "$work/devices"
-		thrown=$(uptime_s)
-		sleep 2
+	start_load 9
+	sleep 3
+	thrown=$(uptime_s)
+	while read -r mac _; do
+		wpa_cli -i "$AP" deauthenticate "$mac" > /dev/null
+	done < "$work/devices"
+	sleep 2
+	away=$(missing)
+	while [ "$away" -gt 0 ] && [ $(($(uptime_s) - thrown)) -lt "$BACK" ]; do
+		sleep 1
 		away=$(missing)
-		while [ "$away" -gt 0 ] && [ $(($(uptime_s) - thrown)) -lt "$BACK" ]; do
-			sleep 1
-			away=$(missing)
-		done
-		waited=$(($(uptime_s) - thrown))
-		wait_load
-		if [ "$away" -gt 0 ]; then
-			not_back=$((not_back + away))
-			say "round $round disconnect: $away of $count devices not back after $waited s"
-		else
-			say "round $round disconnect: $count of $count devices back within $waited s"
-		fi
+	done
+	waited=$(($(uptime_s) - thrown))
+	wait_load
+	if [ "$away" -gt 0 ]; then
+		not_back=$((not_back + away))
+		say "round $round disconnect: $away of $count devices without a new connection after $waited s"
 	else
-		say "round $round disconnect: no device on the access point"
-		not_back=$((not_back + 1))
+		say "round $round disconnect: $count of $count devices thrown off and back within $waited s"
 	fi
 
 	router "$LIGHT" 1
-	say "round $round light: $router_said; small download $(download -m 8 -r 0-99999)"
+	download -m 8 --limit-rate 100k
+	ask_devices
+	say "round $round light: $router_said; slow download $download_said; $answered of $count devices answer"
 
 	sleep "$REST"
 	memory=$(free_kb)
@@ -236,27 +270,30 @@ done
 if [ $((got_total * 100)) -lt $((sent_total * 99)) ]; then
 	add_failure "the router answered only $got_total of $sent_total pings"
 fi
-if [ "$not_back" -gt 0 ]; then
-	add_failure "$not_back times a device was not back within $BACK s"
+if [ $((downloads_good * 100)) -lt $((downloads * 80)) ]; then
+	add_failure "only $downloads_good of $downloads downloads brought data"
 fi
-if [ "$refused" -gt 0 ]; then
-	add_failure "$refused times wpa_supplicant did not throw a device off"
+if [ "$silent" -gt 0 ]; then
+	add_failure "$silent times a device did not answer a ping"
+fi
+if [ "$not_back" -gt 0 ]; then
+	add_failure "$not_back times a device had no new connection $BACK s after the board threw it off"
 fi
 if [ -n "$memory_before" ] && [ $((memory_before - memory)) -gt 10240 ]; then
 	add_failure "$((memory_before - memory)) kB less memory is free than after round 2"
 fi
-# When the marker is gone, the kernel printed so much that it fell out of the
-# buffer: then the whole buffer is newer.
-dmesg > "$work/dmesg"
-bad=$(awk -v marker="$marker" '
-	index($0, marker) { n = 0; next }
-	/WARNING:|BUG:|Oops/ { n++ }
-	END { print n + 0 }' "$work/dmesg")
-if [ "$bad" -gt 0 ]; then
-	add_failure "$bad kernel messages with WARNING:, BUG: or Oops (dmesg)"
+# From the journal: in the kernel's own buffer (dmesg) an early message may be
+# overwritten by now.
+if journalctl -k -b -q --no-pager -o cat --since "@$started" > "$work/kernel" 2>/dev/null; then
+	bad=$(grep -c -E 'WARNING:|BUG:|Oops|USB disconnect' "$work/kernel")
+	if [ "$bad" -gt 0 ]; then
+		add_failure "$bad kernel messages with WARNING:, BUG:, Oops or USB disconnect (journalctl -k)"
+	fi
+else
+	add_failure "the kernel's messages could not be read (journalctl)"
 fi
 
-say "end: router answered $got_total of $sent_total pings, $memory kB free"
+say "end: router answered $got_total of $sent_total pings, $downloads_good of $downloads downloads brought data, $memory kB free"
 if [ -n "$failures" ]; then
 	say "FAIL: $failures"
 	exit 1
