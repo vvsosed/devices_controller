@@ -56,9 +56,11 @@ hardware".
 - in the root file system: `/boot/fitImage` is a real file, not a link; the
   pre-init is the first program the kernel starts; `/data` exists as an empty
   mount point; the U-Boot environment tools have their flash layout and the
-  default environment; the Wi-Fi driver is built, set to load and set to print
-  nothing, level 0 (the level kmod will pass to it, with modprobe.d read as
-  kmod reads it); journald is the only log daemon, and its log goes to `/data`,
+  default environment; both Wi-Fi drivers and the dongle's firmware are there, the
+  built-in adapter's is set to load, to name the access point's interface `ap0` and
+  to print nothing, level 0 (the options kmod will pass to it, with modprobe.d read
+  as kmod reads it); the access point uses WPA2 on channel 1, and its address, DHCP
+  server, DNS and NAT are configured; journald is the only log daemon, and its log goes to `/data`,
   500 MB at most; Dropbear is configured as an unclaimed device; the SquashFS
   is gzip-compressed; tmux, curl, rsync and nano are installed, nano is the
   editor of login shells and BusyBox has no vi, tmux has a UTF-8 locale, the
@@ -66,8 +68,8 @@ hardware".
   entries, a login shell on a terminal the database lacks gets
   `xterm-256color`, and curl has its CA bundle; the clock module's report is
   installed and enabled;
-- the Wi-Fi credentials file (see below) is validated, and the placeholder
-  network an image without it carries is turned off;
+- the Wi-Fi credentials file (see below) is validated, and a placeholder
+  network, which an image without it carries, is turned off;
 - the update file is signed.
 
 **Verified on the board: what the runbook records.** A successful build
@@ -76,7 +78,7 @@ five gates); its results header and its gate summaries say what was run on
 the board and what was seen. As of 2026-12-28: gate 1 is passed (stages 0
 and 1). The runbook has entries for every step of stage 2 but 2.3
 (provisioning over the network), for every step of stage 3 but 3.2 and 3.5
-(Ethernet) and the optional 3.16, and for every step of stage 4 (updates); some of
+(Ethernet), the optional 3.16 and 3.23 to 3.26 (the two Wi-Fi networks), and for every step of stage 4 (updates) but 4.15; some of
 them say what was not recorded, and 3.22 (the log on the SSD) still lacks its last
 part, the log after an update.
 Gates 2 and 3 are not passed yet. Of stage 5 (the clock module) 5.2 to 5.5 have
@@ -131,20 +133,32 @@ downloads and the build cache land inside `build/`.
 
 Before building, create
 `meta-devices-controller/recipes-connectivity/devctl-network/files/wifi-credentials.env`
-from the `.example` next to it, and fill in `WIFI_SSID`, `WIFI_PSK` and
-`WIFI_COUNTRY`. The file is git-ignored, but its values do not stay on your
-machine: the network name and passphrase are written in clear into
-`/etc/wpa_supplicant/wpa_supplicant-wlan0.conf`, so they are inside the image
+from the `.example` next to it, and fill in:
+
+| Value | What it is |
+|---|---|
+| `WIFI_SSID`, `WIFI_PSK` | the home network the board joins |
+| `AP_SSID`, `AP_PSK` | the network the board itself offers (see "The two Wi-Fi networks"): a new name and a new password, not the home network's |
+| `WIFI_COUNTRY` | the two-letter country, for both |
+
+The file is git-ignored, but its values do not stay on your machine: the names and
+passphrases are written in clear into `wpa_supplicant-home0.conf` and
+`wpa_supplicant-ap0.conf` in `/etc/wpa_supplicant`, so they are inside the image
 (`.squashfs`) and the update file (`.swu`), and they remain in `build/` and
 `sstate-cache/`. Treat those files and directories as secret: do not hand an
 image or update file built with your credentials to anyone else.
 
+One board per file: two boards built with the same `AP_SSID` offer the same network,
+and a device could join either.
+
 The build stops, naming the field, when the name is longer than 32 bytes, when
 the password is shorter than 8 or longer than 63 bytes, or when either holds a
-double quote or a control character. Spaces around a value are stripped; a
-line that starts with `export` is not read. Without the file the image gets a
-placeholder network (`CHANGE_ME`) that is turned off (`disabled=1`), so Wi-Fi
-joins no network, and the build prints a warning.
+double quote or a control character. It also stops when a name is given without its
+password or the other way round, and when both networks have the same name. Spaces
+around a value are stripped; a line that starts with `export` is not read. For a
+network that is not in the file, or without the file, the image gets a placeholder
+(`CHANGE_ME`) that is turned off (`disabled=1`) and the build prints a warning: the
+board then joins no Wi-Fi network, or offers no access point.
 
 ### Signing key
 
@@ -422,6 +436,49 @@ Updates are runbook stage 4 (4.1 to 4.14), run on the board from 2026-12-19 to
 The runbook's gate 4 summary has the other steps (4.3, 4.4, 4.7, 4.13 and 4.14)
 and says what was not recorded.
 
+## The two Wi-Fi networks
+
+**Not yet verified on hardware**: the runbook's steps 3.23 to 3.26 and 4.15 have no
+result yet. What was tried on the board before is in the design,
+`docs/superpowers/specs/2026-12-29-wifi-access-point-design.md`, section 3; NAT and
+the DNS for the devices were not part of that.
+
+| | `home0` | `ap0` |
+|---|---|---|
+| Adapter | a USB dongle with the chip MT7601 | the built-in one |
+| What it does | joins the home network | is the board's own access point |
+| Network and password | `WIFI_SSID`, `WIFI_PSK` | `AP_SSID`, `AP_PSK` |
+| The board's address | from the home router | `192.168.77.1` |
+| Channel | the router's | 1 |
+
+Both are 2.4 GHz only. Set the router to a fixed channel far from 1, such as 11: on
+"automatic" it can move next to the board's.
+
+**A device on the access point** (a sensor, a phone) gets an address from
+`192.168.77.100` to `.199`; `.2` to `.99` are free for devices with a fixed one. It
+reaches the board by `192.168.77.1` or `devices-controller-<id>.local`, and through
+the board the home network and the internet (NAT, IPv4 only). Devices on the home
+network do not reach it. The home network must not use `192.168.77.0/24` itself.
+Everyone who knows the access point's password reaches the board's SSH; before the
+claim that needs no password, and the first login claims the board.
+
+**The board** is reached over both networks by its `.local` name. The access point
+does not need the home network: it is the way in when the router is off or the dongle
+is missing.
+
+**The dongle.** Plug it straight into the board, any USB port; one of this kind only.
+It can be pulled out and put back while the board runs. Without it the board has no
+home connection, unless an Ethernet cable is in: no NTP, no internet for the devices.
+The built-in adapter does not take over. The board starts and offers its access point
+all the same.
+
+**Coming from an image before this one.** Plug the dongle in before the restart into
+the new image. The router gives the board a new address, because the dongle has another
+hardware address; the name stays. A home network or password changed on the board with
+`wpa_cli` was saved in the file of `wlan0` and is not taken over: set it in the
+credentials file, or again with `wpa_cli -i home0`. The older image in the other slot
+goes on using the built-in adapter for the home network.
+
 ## Clock module (TinyRTC)
 
 The board's own clock has no battery. A TinyRTC module (DS1307 clock chip with
@@ -514,7 +571,7 @@ verified on hardware). `journalctl` reads it:
 journalctl --list-boots             # the starts the log still has
 journalctl -b                       # this start
 journalctl -b -1 -e                 # the end of the start before
-journalctl -b -1 -u wpa_supplicant@wlan0
+journalctl -b -1 -u wpa_supplicant@home0
 journalctl -b -1 > /tmp/log.txt     # as text
 ```
 
@@ -539,7 +596,15 @@ the log is in RAM, as `/data` is not there. The settings are in
   kernel's source, no runbook step tests it.
 - Development keys and an empty root password until the device is claimed. The
   signing key is generated on the build machine (`make keys`).
-- The Wi-Fi driver prints nothing, not even its errors: every level that keeps
+- The access point takes 15 devices at most, sensors and phones together. More than
+  one at a time has not been tried yet (runbook 3.26).
+- A request *to* a device that dozes to save power can take about 3 seconds; what
+  the device sends by itself should hardly be held up.
+- While the access point is busy the home connection is slow: typically 4 Mbit/s in
+  the trial.
+- A new image is confirmed without a look at the Wi-Fi: with a wrong password in it,
+  the board stays on it. The access point, or the serial console, is the way in.
+- The built-in Wi-Fi driver prints nothing, not even its errors: every level that keeps
   its errors also prints the whole connection, which came out on the serial
   console. While looking for a Wi-Fi fault, as root:
   `echo 4 > /sys/module/8189fs/parameters/rtw_drv_log_level`, then `dmesg`;
