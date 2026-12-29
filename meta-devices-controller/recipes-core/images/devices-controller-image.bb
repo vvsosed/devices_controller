@@ -40,6 +40,10 @@ IMAGE_INSTALL += "linux-yocto-fitimage kernel-modules u-boot-env libubootenv-bin
 # the regulatory database that the cfg80211 module loads from /lib/firmware.
 IMAGE_INSTALL += "kernel-module-8189fs wireless-regdb-static"
 
+# The Wi-Fi dongle's firmware (chip MT7601). Its driver is one of the kernel's
+# own modules (recipes-kernel/linux/files/devctl.cfg).
+IMAGE_INSTALL += "linux-firmware-mt7601u"
+
 # Log: the journal on /data, so that it survives a restart
 # (recipes-core/devctl-journal).
 IMAGE_INSTALL += "devctl-journal"

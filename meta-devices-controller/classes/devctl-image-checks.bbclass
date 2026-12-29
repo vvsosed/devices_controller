@@ -50,7 +50,7 @@ devctl_image_checks() {
 	devctl_check_no_plain_kernel
 	devctl_check_uboot_env_files
 	devctl_check_wifi_driver
-	devctl_check_wifi_driver_log
+	devctl_check_wifi_driver_options
 	devctl_check_regulatory_db
 	devctl_check_dropbear
 	devctl_check_ssh_claim
@@ -372,33 +372,46 @@ devctl_check_uboot_env_files() {
 	fi
 }
 
-# The Wi-Fi driver (recipes-kernel/rtl8189fs) is loaded at boot: 8189fs.ko is
-# in the module tree, depmod has listed it in modules.dep (modprobe finds a
-# module and the modules it needs there), and a modules-load.d file that
-# systemd-modules-load reads names it.
+# The two Wi-Fi drivers. 8189fs (recipes-kernel/rtl8189fs) is the built-in
+# adapter's, the access point; mt7601u, from the kernel, is the USB dongle's,
+# the home connection. Each module is in the module tree, and depmod has
+# listed it in modules.dep (modprobe finds a module and the modules it needs
+# there). A modules-load.d file that systemd-modules-load reads names 8189fs;
+# udev loads mt7601u when it sees the dongle. The dongle's firmware
+# (linux-firmware-mt7601u) is where the driver asks for it, mt7601u.bin, as a
+# file or as a link to one.
 devctl_check_wifi_driver() {
 	modules=$(devctl_image_path ${nonarch_base_libdir}/modules)
-	# "|| true": BitBake runs shell functions with set -e, and these two
-	# fail when there is nothing to find.
-	found=$(find "$modules" -name 8189fs.ko -printf '%P ' 2>/dev/null || true)
-	if [ -n "$found" ]; then
-		bbplain "devctl-image-checks: 8189fs.ko in ${nonarch_base_libdir}/modules: $found"
-	else
-		bbplain "devctl-image-checks: 8189fs.ko in ${nonarch_base_libdir}/modules: none"
-		devctl_check_failed "8189fs.ko (Wi-Fi driver) is not in ${nonarch_base_libdir}/modules"
-	fi
-	dep=""
-	for kdir in "$modules"/*; do
-		f=$(devctl_image_path ${nonarch_base_libdir}/modules/$(basename "$kdir")/modules.dep)
-		if [ -f "$f" ]; then
-			dep="$dep$(grep -E '(^|/)8189fs\.ko:' "$f" || true)"
+	for mod in 8189fs mt7601u; do
+		# "|| true": BitBake runs shell functions with set -e, and these two
+		# fail when there is nothing to find.
+		found=$(find "$modules" -name $mod.ko -printf '%P ' 2>/dev/null || true)
+		if [ -n "$found" ]; then
+			bbplain "devctl-image-checks: $mod.ko in ${nonarch_base_libdir}/modules: $found"
+		else
+			bbplain "devctl-image-checks: $mod.ko in ${nonarch_base_libdir}/modules: none"
+			devctl_check_failed "$mod.ko (Wi-Fi driver) is not in ${nonarch_base_libdir}/modules"
+		fi
+		dep=""
+		for kdir in "$modules"/*; do
+			f=$(devctl_image_path ${nonarch_base_libdir}/modules/$(basename "$kdir")/modules.dep)
+			if [ -f "$f" ]; then
+				dep="$dep$(grep -E "(^|/)$mod\.ko:" "$f" || true)"
+			fi
+		done
+		if [ -n "$dep" ]; then
+			bbplain "devctl-image-checks: modules.dep: $dep"
+		else
+			bbplain "devctl-image-checks: modules.dep: no line for $mod.ko"
+			devctl_check_failed "modules.dep has no line for $mod.ko"
 		fi
 	done
-	if [ -n "$dep" ]; then
-		bbplain "devctl-image-checks: modules.dep: $dep"
+	firmware=$(devctl_image_path ${nonarch_base_libdir}/firmware/mt7601u.bin)
+	if [ -s "$firmware" ]; then
+		bbplain "devctl-image-checks: ${nonarch_base_libdir}/firmware/mt7601u.bin: $(devctl_image_name "$firmware")"
 	else
-		bbplain "devctl-image-checks: modules.dep: no line for 8189fs.ko"
-		devctl_check_failed "modules.dep has no line for 8189fs.ko"
+		bbplain "devctl-image-checks: ${nonarch_base_libdir}/firmware/mt7601u.bin: missing"
+		devctl_check_failed "${nonarch_base_libdir}/firmware/mt7601u.bin (the Wi-Fi dongle's firmware) is missing or empty"
 	fi
 	autoload=""
 	for dir in ${sysconfdir}/modules-load.d ${nonarch_libdir}/modules-load.d; do
@@ -416,14 +429,21 @@ devctl_check_wifi_driver() {
 	fi
 }
 
-# The Wi-Fi driver prints at level 4 (information) unless told otherwise:
-# on the board that was 6 of every 10 lines of a boot's journal, and its lines
+# The built-in adapter's driver, 8189fs, gets two options.
+#
+# if2name=ap0: the driver makes two interfaces, and this is the second one's
+# name, where the access point runs (30-ap0.network, wpa_supplicant-ap0.conf).
+# Without it the name is the next free wlan<n>, which depends on whether the
+# dongle's driver came first. The first interface is not used.
+#
+# rtw_drv_log_level=0: the driver prints at level 4 (information) unless told
+# otherwise: on the board that was 6 of every 10 lines of a boot's journal, and its lines
 # come out on the serial console while one works there (runbook 3.19). Its
 # levels (include/rtw_debug.h): 0 none, 1 always, 2 errors, 3 warnings,
 # 4 information, 5 debug; a level prints its own messages and those of every
 # level below it. So 2 is not errors only: it keeps level 1, RTW_PRINT, which
 # prints the connection (authentication, association, the EAPOL handshake,
-# the keys, the station table) and, while wlan0 has joined no network,
+# the keys, the station table) and, while the adapter has joined no network,
 # "nolinked power save" a few times a minute. The driver prints with printk
 # at the kernel's default level, 4, and the console shows every level below
 # 7, so all of it came out on the serial console. A modprobe.d file, which
@@ -434,8 +454,8 @@ devctl_check_wifi_driver() {
 # holds until the next start.
 #
 # The check reads the modprobe.d files as kmod 34 does (libkmod/libkmod.c and
-# libkmod/libkmod-config.c) and fails unless the last rtw_drv_log_level that
-# kmod passes to 8189fs is 0:
+# libkmod/libkmod-config.c) and fails unless the last value of each option
+# that kmod passes to 8189fs is the one above:
 #   - kmod looks in /etc/modprobe.d, /run/modprobe.d,
 #     /usr/local/lib/modprobe.d, ${nonarch_base_libdir}/modprobe.d (its
 #     distconfdir) and /lib/modprobe.d, in that order, at the names that end
@@ -451,12 +471,12 @@ devctl_check_wifi_driver() {
 #     character stands for that character ("\\" for "\", "\_" for "_").
 # A link to /dev/null is read as an empty file: it sets nothing and hides the
 # files of its name (a link there in place of the image's 8189fs.conf leaves
-# no line that sets the level). A name that leads to any other path that is
+# no line that sets the options). A name that leads to any other path that is
 # no file in the image (a file only the board has) is a problem: what kmod
 # reads there cannot be told here. Not looked at: the kernel command line
 # (kmod adds 8189fs.<parameter>= from it last; it comes from the U-Boot
 # environment) and files changed on the board in the /etc overlay.
-devctl_check_wifi_driver_log() {
+devctl_check_wifi_driver_options() {
 	seen=/
 	conf_files=""
 	for dir in ${sysconfdir}/modprobe.d /run/modprobe.d /usr/local/lib/modprobe.d ${nonarch_base_libdir}/modprobe.d /lib/modprobe.d; do
@@ -532,10 +552,8 @@ devctl_check_wifi_driver_log() {
 					eq = index(p, "=")
 					pname = eq ? substr(p, 1, eq - 1) : p
 					gsub(/-/, "_", pname)
-					if (pname == "rtw_drv_log_level") {
-						last = eq ? substr(p, eq + 1) : ""
-						where = name ":" start
-					}
+					last[pname] = eq ? substr(p, eq + 1) : ""
+					where[pname] = name ":" start
 				}
 			}
 			close(file)
@@ -543,25 +561,33 @@ devctl_check_wifi_driver_log() {
 		END {
 			print "files " files
 			print "shown " shown
-			if (where != "")
-				print "last " last " " where
+			for (pname in where)
+				print "last " pname "=" last[pname] " " where[pname]
 		}
 	')
 	files=$(printf '%s\n' "$result" | sed -n 's/^files //p')
 	shown=$(printf '%s\n' "$result" | sed -n 's/^shown //p')
-	last=$(printf '%s\n' "$result" | sed -n 's/^last //p')
 	bbplain "devctl-image-checks: modprobe.d files kmod reads, in its order: ${files:-none}"
 	bbplain "devctl-image-checks: options lines for 8189fs in them: ${shown:-none}"
-	if [ -z "$last" ]; then
-		devctl_check_failed "no options line for 8189fs in the modprobe.d files kmod reads sets rtw_drv_log_level: the Wi-Fi driver logs at its default level, information"
-		return 0
-	fi
-	value=${last%% *}
-	where=${last#* }
-	bbplain "devctl-image-checks: rtw_drv_log_level that kmod passes to 8189fs: '$value', set last in $where"
-	if [ "$value" != 0 ]; then
-		devctl_check_failed "kmod passes rtw_drv_log_level=$value to 8189fs, set last in $where: the Wi-Fi driver must print nothing (0); at 1 and above its connection messages come out on the serial console"
-	fi
+	for want in rtw_drv_log_level=0 if2name=ap0; do
+		option=${want%%=*}
+		case $option in
+		rtw_drv_log_level) why="the Wi-Fi driver must print nothing (0); at 1 and above its connection messages come out on the serial console" ;;
+		*) why="the access point's interface must be named ap0, whatever order the Wi-Fi drivers start in" ;;
+		esac
+		last=$(printf '%s\n' "$result" | sed -n "s/^last $option=//p")
+		if [ -z "$last" ]; then
+			bbplain "devctl-image-checks: $option for 8189fs: not set"
+			devctl_check_failed "no options line for 8189fs in the modprobe.d files kmod reads sets $option: $why"
+			continue
+		fi
+		value=${last%% *}
+		where=${last#* }
+		bbplain "devctl-image-checks: $option that kmod passes to 8189fs: '$value', set last in $where"
+		if [ "$value" != "${want#*=}" ]; then
+			devctl_check_failed "kmod passes $option=$value to 8189fs, set last in $where: $why"
+		fi
+	done
 }
 
 # cfg80211 (a module: recipes-kernel/linux/files/devctl.cfg) loads the
