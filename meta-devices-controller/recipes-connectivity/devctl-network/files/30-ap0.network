@@ -1,0 +1,38 @@
+# The board's own Wi-Fi network, on ap0: the second interface of the built-in
+# adapter (the driver option if2name in recipes-kernel/rtl8189fs names it).
+# wpa_supplicant@ap0 makes the access point; this file does the rest.
+#
+# The address is also in resolved-ap0.conf. A home network with the same range,
+# 192.168.77.0/24, would not work together with this one.
+[Match]
+Name=ap0
+
+[Link]
+# The access point alone is not "online": the clock's NTP client would believe
+# there is a network.
+RequiredForOnline=no
+
+[Network]
+Address=192.168.77.1/24
+DHCPServer=yes
+# NAT towards whichever connection leads out, Wi-Fi or Ethernet. networkd
+# writes the rules itself (nf_tables, see devctl.cfg) and turns on IPv4
+# forwarding.
+IPMasquerade=ipv4
+# IPv4 only: no IPv6 address here, and no routes from a device that announces
+# itself as an IPv6 router.
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+[DHCPServer]
+# .100 to .199. The addresses .2 to .99 are free for devices with a fixed one.
+PoolOffset=100
+PoolSize=100
+# The board answers DNS itself (resolved-ap0.conf). Without this line a device
+# that joins before the home connection is up would get no DNS server at all.
+DNS=_server_address
+# networkd has no directory that survives a restart in this image, and with
+# the default (yes) the server does not start without one. A device normally
+# gets the same address again all the same: it is worked out from the device's
+# identity.
+PersistLeases=no

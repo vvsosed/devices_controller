@@ -40,6 +40,10 @@ IMAGE_INSTALL += "linux-yocto-fitimage kernel-modules u-boot-env libubootenv-bin
 # the regulatory database that the cfg80211 module loads from /lib/firmware.
 IMAGE_INSTALL += "kernel-module-8189fs wireless-regdb-static"
 
+# The Wi-Fi dongle's firmware (chip MT7601). Its driver is one of the kernel's
+# own modules (recipes-kernel/linux/files/devctl.cfg).
+IMAGE_INSTALL += "linux-firmware-mt7601u"
+
 # Log: the journal on /data, so that it survives a restart
 # (recipes-core/devctl-journal).
 IMAGE_INSTALL += "devctl-journal"
@@ -49,7 +53,8 @@ IMAGE_INSTALL += "devctl-journal"
 IMAGE_INSTALL += "dropbear devctl-ssh-bootstrap"
 
 # Network: systemd-networkd, systemd-resolved and wpa_supplicant configuration
-# for eth0 and wlan0 (devctl-network), wpa_supplicant itself and iw.
+# for eth0, home0 (the dongle) and ap0 (the access point) (devctl-network),
+# wpa_supplicant itself and iw.
 # Name and discovery: the hostname from the eth0 MAC address and the SSH
 # advertisement, answered by Avahi (devctl-mdns). zram: compressed RAM swap.
 # The watchdog needs no package: systemd-conf carries its setting.

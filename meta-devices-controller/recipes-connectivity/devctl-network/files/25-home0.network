@@ -1,5 +1,6 @@
+# The home network, on home0: the Wi-Fi dongle (10-home0.link names it).
 [Match]
-Name=wlan0
+Name=home0
 
 [Link]
 # Count wifi toward the "online" state too, so the clock syncs on wifi-only

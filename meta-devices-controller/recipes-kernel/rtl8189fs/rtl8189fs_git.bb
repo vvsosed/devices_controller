@@ -45,14 +45,17 @@ KERNEL_MODULE_AUTOLOAD += "8189fs"
 # serial console too (runbook 3.19). Level 0 prints nothing. Level 2 is not
 # errors only: every level keeps the levels below it, and level 1 (RTW_PRINT)
 # prints the whole connection, which came out on the serial console
-# (include/rtw_debug.h; details in devctl_check_wifi_driver_log,
+# (include/rtw_debug.h; details in devctl_check_wifi_driver_options,
 # classes/devctl-image-checks.bbclass). kernel-module-split writes
 # ${modprobedir}/8189fs.conf into the package; kmod reads it whoever loads the
 # module. The level of a running board is in
 # /sys/module/8189fs/parameters/rtw_drv_log_level; root can write another
 # there (4 for information) while working on Wi-Fi, until the next start.
+#
+# if2name: the driver makes two interfaces; the second one is the access point
+# and gets its name here, whatever other Wi-Fi driver started first.
 KERNEL_MODULE_PROBECONF += "8189fs"
-module_conf_8189fs = "options 8189fs rtw_drv_log_level=0"
+module_conf_8189fs = "options 8189fs rtw_drv_log_level=0 if2name=ap0"
 
 # The module's package, kernel-module-8189fs-<kernel version>, is named only
 # when it is packaged. Without this line BitBake gives the name

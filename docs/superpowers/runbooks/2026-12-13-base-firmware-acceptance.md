@@ -1169,7 +1169,8 @@ last.
    them to anyone. Then build with `make build` (README, "Build"). Without
    the file the build still works, prints a warning, and ships a placeholder
    network (`CHANGE_ME`) that is turned off (`disabled=1`): Wi-Fi joins no
-   network, and 3.3 fails.
+   network, and 3.3 fails. The same goes for the board's own access point
+   (3.23): `AP_SSID` and `AP_PSK`.
 2. **Install the new image.** Stage 2 is the only way to install an image
    yet: provision the SSD again with this build's
    `devices-controller-image-orange-pi-zero-plus.squashfs`, as in 2.2 or 2.3
@@ -1205,6 +1206,15 @@ one is `end0`; do not plug one in for this stage). Commands below use
 **Wi-Fi.** The driver creates two interfaces, `wlan0` and `wlan1`. Only
 `wlan0` is configured and used. `wlan1` exists and stays down: that is
 expected, and nothing waits for it.
+
+**From the image that added 3.23 on**, the home network is joined by the USB
+Wi-Fi dongle, `home0`, and the built-in adapter is the board's own access
+point, `ap0`. Read `home0` for `wlan0` in 3.3 to 3.5, 4.3 and 4.12, also in the
+name of its service and of its file in `/etc/wpa_supplicant`; the dongle must be
+in the board. Instead of `wlan1`, the built-in adapter's first interface (as a
+rule `wlan0`) is the one that stays down and `unmanaged`. In 3.4 the address of
+`home0` is the dongle's own: the three places named there are the built-in
+driver's. The results recorded in these steps are from the images before.
 
 Log in on the serial console as in "Logging in" of stage 2, part 2. Commands
 that start with `#` are typed on the board, those that start with `$` on the
@@ -2122,8 +2132,8 @@ moved to the SSD.
 
 **Result:** parts 1 to 4 PASS (2026-12-27, run by Claude Code over SSH from the
 PC, the serial console recorded meanwhile; the image built from the change that
-added this step, installed by update into slot A and confirmed). Part 5 is open: it
-needs the next update.
+added this step, installed by update into slot A and confirmed). Part 5 PASS
+(2026-12-29, after the update to slot B, read there): 11 starts, 8 of slot A and 3 of B.
 Part 1: the mount as described, `max 500M`, 10.1 MB in use, one directory, `0`, no
 failed unit. Part 2: on the serial console
 `Unmounted Journal on the persistent partition.`, then `Unmounted /data.`, no
@@ -2131,6 +2141,185 @@ failed unit. Part 2: on the serial console
 shutdown. Part 3: three starts, `two` is there, `three` is not; `running`, no failed
 unit, slot A as before. Part 4: the three rows as in the table; no failed unit at
 the end, and all three lines on the SSD.
+
+### 3.23 The two networks
+
+**Before.** The dongle (chip MT7601) is plugged straight into the board. The image
+was built with `AP_SSID` and `AP_PSK` in the credentials file.
+
+**Do**, after a normal start:
+
+```
+# networkctl list --no-pager
+# ip -br -4 addr
+# iw dev home0 link | grep -c '^Connected'
+# wpa_cli -i ap0 status | grep -E '^(wpa_state|mode|freq|key_mgmt)='
+# cat /proc/sys/net/ipv4/ip_forward
+# systemctl is-enabled wpa_supplicant@wlan0
+# systemctl is-active wpa_supplicant@home0 wpa_supplicant@ap0
+# systemctl --failed --no-legend; systemctl is-system-running
+# dmesg | grep -c -E 's6_validate|WARNING:'
+```
+
+**Must see**
+
+- `networkctl`: `home0` `routable` and `configured`; `ap0` `routable` and `configured`
+  (if it shows `no-carrier` until a device has joined, it is `configuring` and has no
+  address until then: let a device join and look again); the built-in adapter's first
+  interface, as a rule `wlan0`, `off` and `unmanaged`.
+- `ip`: an address of the home network on `home0`; `192.168.77.1/24` on `ap0`.
+- `1`; then, in any order, `wpa_state=COMPLETED`, `mode=AP`, `freq=2412`,
+  `key_mgmt=WPA2-PSK`.
+- `ip_forward` is `1`.
+- `masked`; then `active` twice.
+- No failed unit, `running`, and `0` lines from `dmesg`.
+
+Do not copy network names, passphrases or hardware addresses into the result.
+
+**Result:** PASS, image of `4e0c15a`, 2026-12-29, run by Claude Code over SSH from the
+PC, after the update (installed to slot B, confirmed at the first start). `home0`
+`routable` and `configured`, -53 dBm, on the home router's channel 11; `ap0` `routable`
+and `configured` with `192.168.77.1/24` before any device had joined; `wlan0` `off` and
+`unmanaged`. `wpa_state=COMPLETED`, `mode=AP`, `freq=2412`, `key_mgmt=WPA2-PSK`;
+`ip_forward` `1`; `masked`, `active` twice; no failed unit, `running`, `0` lines. The
+start took 14.7 s (kernel and user space).
+
+### 3.24 A device on the access point
+
+**Do.** A phone (its mobile data switched off) joins the board's network and opens a
+web page it has not opened before. Then, from a PC or a terminal program on the
+phone, still on the access point:
+
+```
+$ ssh -i devctl-<id>-id_ed25519 root@192.168.77.1 true && echo by address
+$ ssh -i devctl-<id>-id_ed25519 root@devices-controller-<id>.local true && echo by name
+```
+
+From a PC on the home network, the second command again. On the board, look at the
+addresses it gave out, restart the network service, and open another web page on the
+phone:
+
+```
+# networkctl status ap0 --no-pager | grep -A5 'Offered DHCP leases'
+# systemctl restart systemd-networkd; sleep 10; networkctl list --no-pager
+```
+
+**Must see.** The web page opens: that takes the address, the board's DNS and NAT
+together. SSH works to the address and to the name on the access point, and to the
+name on the home network. The phone's address is between `192.168.77.100` and
+`192.168.77.199`. After the restart of networkd both interfaces are as before and
+the second page opens; the phone did not have to be joined again.
+
+**Result:** PASS, image of `4e0c15a`, 2026-12-29. By the owner: a phone without mobile
+data joined, and new web pages opened before and after the restart of networkd. By
+Claude Code over SSH: the phone's address was `.113`; the restart left both interfaces
+as before, and the phone's connection was the one from before it. With the PC on the
+access point (`.132`): SSH by address (same host key) and by name, which leads to
+`192.168.77.1` there; DNS and a web page over the board. SSH by name from the home
+network.
+
+### 3.25 The router and the dongle go away
+
+**Before.** The phone of 3.24 is on the access point. Serial console connected: this
+step cuts SSH over the home network.
+
+**Do.**
+
+1. Note how long the present start took:
+   `# journalctl -b -o cat --no-pager | grep 'Startup finished'`.
+2. Switch the home router off for a minute, then on. On the serial console, once the
+   router is ready:
+   `# date; until ping -c 1 -W 1 $(ip -4 route show default dev home0 | awk '{print $3; exit}') >/dev/null 2>&1; do sleep 1; done; date`
+   (stop it with `Ctrl-C` after five minutes).
+3. Pull the dongle out, wait ten seconds, put it back, and wait until
+   `networkctl list --no-pager` shows `home0` as `routable`. Three times, once in
+   another USB port if one is free.
+4. `# reboot` with the dongle pulled out. After the start:
+   `# journalctl -b -o cat --no-pager | grep 'Startup finished'; systemctl --failed --no-legend; systemctl is-system-running`.
+   Then put the dongle in.
+
+**Must see.**
+
+- The phone stays on the access point the whole time in 2 and 3, and reaches the
+  board at `192.168.77.1`.
+- `home0` is on the network again within a minute of the router being ready, and each
+  time the dongle is back, without a restart and without a command.
+- The start without the dongle is not longer than the one noted by more than a few
+  seconds (90 seconds more is the fault this step looks for), no failed unit, and the
+  access point is there. The dongle put in later joins by itself.
+
+**Result:** PASS, image of `4e0c15a`, 2026-12-29; router and dongle by the owner, the
+rest by Claude Code from the journal and on the serial console. The phone stayed
+connected through the router's outage and three pulls of the dongle: one connection of
+more than an hour.
+
+- Router switched off and on: `home0` was back 2 min 16 s after it was lost, the
+  router's own start included, and half a minute before the PC.
+- Dongle pulled out three times (10, 32 and 77 s): an address 3 s after it was put
+  back each time. Always the same USB port, there is no other free one.
+- Start without the dongle: 14.5 s, the one before 14.7 s; no failed unit, `running`,
+  `wpa_supplicant@home0` inactive, `ap0` up with its address. Put in later, the dongle
+  had `home0` connected 5 s afterwards. The phone had not joined again 50 s after this
+  start; the owner then connected it by hand.
+- The router came back on channel 1, the access point's own (it was on 11 before): its
+  channel is on "automatic".
+
+### 3.26 One hour of load on both adapters
+
+**Before.** At least two devices are on the access point, their screens may be off.
+Each has opened a web page since it joined, so that the board knows its address. The
+serial console is connected and **recorded**: a restart by itself is what this step
+looks for, and only the console shows a crash. For example, in a terminal of its own:
+`$ picocom -b 115200 --logfile wifi-load-console.txt /dev/ttyUSB0`.
+
+**Do, on the PC** (on the home network, in the repository; `<PC>` is its address):
+
+```sh
+$ mkdir -p build/wifi-load && head -c 20M /dev/urandom > build/wifi-load/file
+$ python3 -m http.server 18080 --directory build/wifi-load
+```
+
+That serves one file of random bytes to the home network; stop it with `Ctrl-C`
+afterwards. In another terminal:
+
+```sh
+$ scp -O -i devctl-<id>-id_ed25519 docs/superpowers/runbooks/wifi-load-test.sh root@devices-controller-<id>.local:/run/
+$ ssh -i devctl-<id>-id_ed25519 root@devices-controller-<id>.local
+```
+
+**Do, on the board:**
+
+```
+# systemd-run --collect --unit=wifi-load-test sh /run/wifi-load-test.sh 20 http://<PC>:18080/file
+# journalctl -fu wifi-load-test
+```
+
+The test runs as a service, so it goes on when the SSH session ends. `--collect` lets
+it be started again after a `FAIL`, and leaves no failed unit behind. What it does and
+when it fails is at the top of the script. Stop it early with
+`# systemctl stop wifi-load-test`.
+
+If the first `heavy` line says `loaded 1 of 2 devices`, one device answers no ping:
+the test will fail, so stop it and look at that device.
+
+**Must see.** 20 rounds, each `heavy` line with every device loaded (`loaded 2 of 2
+devices`), and the last line `PASS`. On the serial console no `U-Boot SPL` line after
+the start of the test: the board did not restart. If it did, keep the recording.
+
+**Result:** PASS, image of `4e0c15a`, 2026-12-29, run by Claude Code over SSH with two
+phones of the owner on the access point and the serial console recorded: 20 rounds in
+65 minutes, every `heavy` line `loaded 2 of 2 devices`, last line `PASS`; no
+`U-Boot SPL` on the console, the same boot id before and after, no failed unit, and
+`home0` connected all the time.
+
+- The router answered 2600 of 2600 pings, and all 60 downloads brought data: 3.8 to
+  10.1 Mbit/s each under load, two at a time (the router on channel 11, 20 MHz).
+- Both phones were back 2 to 6 s after they were thrown off in 17 of the 20 rounds, and
+  after 10, 21 and 24 s in the other three.
+- 39 to 46 °C. Free memory 414800 kB after round 1 and 408200 kB at the end, between
+  406456 and 416348 kB on the way.
+- The kernel's only message in that time: `hrtimer: interrupt took 630646 ns`, once,
+  in round 1.
 
 ---
 
@@ -2159,7 +2348,11 @@ the end, and all three lines on the SSD.
 | 3.19 One log daemon; quiet Wi-Fi driver (level `0`) | PASS, image of `5a68abd`: level 0, 581 lines, 0 `RTW` (journal, `dmesg`, serial console), no second copies, neither daemon. Before it, PASS against the level-`2` Must-see, image of `3ec1bbb`: 687 lines, 84 `RTW`, no second copies, level 2, neither daemon (`70b4523`: 2445, 1492, copies, level 4, both) |
 | 3.20 Administration tools: tmux, nano, curl, rsync; no vi | PASS, image of `99ffe2c`: over SSH, from the PC (rsync) and on the serial console (`vt220`, nano) |
 | 3.21 CPU speeds at rest and under load; slows down at a simulated 82 °C and recovers; 4000 changes of speed; ten restarts | PASS, with a simulated temperature |
-| 3.22 The log is on the SSD and survives a normal and a sudden restart; without `/data`, or with a failed mount (both simulated), it stays in RAM | PASS; part 5 (the other slot's starts after the next update) is open |
+| 3.22 The log is on the SSD and survives a normal and a sudden restart; without `/data`, or with a failed mount (both simulated), it stays in RAM | PASS |
+| 3.23 The two networks: `home0` on the home network, `ap0` on channel 1 | PASS, image of `4e0c15a`; run by Claude Code over SSH |
+| 3.24 A device on the access point: address, internet, SSH from both networks | PASS, image of `4e0c15a`; by the owner and by Claude Code over SSH |
+| 3.25 Router and dongle go away and come back; a start without the dongle | PASS, image of `4e0c15a`; one USB port only; the router came back on channel 1 |
+| 3.26 One hour of load with two devices: `PASS`, no restart | PASS, image of `4e0c15a`: 20 rounds, 2600 of 2600 pings, no restart; run by Claude Code over SSH, serial console recorded on the PC |
 
 ---
 
@@ -2773,10 +2966,18 @@ in any order: port 22 (`0016`, SSH) on every address (it shows as
 stub, reachable from the board itself only; one or both lines may be
 missing). Any other line is a fault: copy the output.
 
+From the image that added 3.23 on, there is one more, once `ap0` is up:
+`/proc/net/tcp 014DA8C0:0035`, port 53 on `192.168.77.1`. The board answers DNS for
+the devices on its access point there. It is not reachable by that address from the
+home network, unless a machine there has a route to `192.168.77.0/24` through the
+board.
+
 **Result:** PASS (2026-12-23, slot B, after 4.6; run by Claude Code over SSH
 from the PC): `disabled` twice, `inactive` twice; the listening sockets
 `/proc/net/tcp 3600007F:0035`, `/proc/net/tcp 3500007F:0035`,
 `/proc/net/tcp6 00000000000000000000000000000000:0016`, nothing else.
+Listening sockets again on 2026-12-29, image of `4e0c15a`, first start after the
+update: those three and `/proc/net/tcp 014DA8C0:0035`, nothing else.
 
 ### 4.8 The new slot cannot be loaded: U-Boot returns at once
 
@@ -3416,6 +3617,46 @@ on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
 2026-12-23: the files on `/data` went with the new `data` of 4.12;
 `build/gate4` is still on the PC.)
 
+### 4.15 The older slot still joins the home network
+
+**Before.** The running slot has the image that added 3.23, the other one the image
+before it. That is so only until the next update. The serial console is connected.
+
+**Do.**
+
+```
+# fw_printenv devctl_slot upgrade_available
+# fw_setenv devctl_slot <the other letter>
+# reboot
+```
+
+After the start, on the serial console:
+
+```
+# cat /proc/cmdline
+# iw dev wlan0 link | grep -c '^Connected'
+# ip -br -4 addr
+# systemctl --failed --no-legend; systemctl is-system-running
+```
+
+Then back the same way, with the first letter.
+
+**Must see.** The other slot in `devctl.slot=`; `1`: the older image joins the home
+network over the built-in adapter, as before, and has an address on `wlan0`; no failed
+unit. SSH to `devices-controller-<id>.local` works. After the way back, 3.23's
+`networkctl` and `ip` lines again.
+
+**Result:** PASS, 2026-12-29, run by Claude Code over SSH and on the serial console from
+the PC; slot B has the image of `4e0c15a`, slot A the one before it.
+
+- Slot A: `devctl.slot=A`, `1`, an address on `wlan0` (-56 dBm), `running`, no failed
+  unit; SSH by name, and the router answered 5 of 5 pings. The dongle stayed plugged in:
+  this image has no driver for it.
+- Back on slot B: `ap0` and `home0` `routable` and `configured`, `192.168.77.1` on
+  `ap0`, an address on `home0`, `running`, no failed unit; SSH by name. The
+  PC saw the access point on channel 1; no phone had joined it again by itself two
+  minutes after this start.
+
 ---
 
 ## Gate 4 summary
@@ -3436,6 +3677,7 @@ on the PC, `build/gate4` with the other key pair: `rm -rf build/gate4`.
 | 4.12 Damaged data: degraded trial not confirmed, the board restarts by itself, back to B on the fourth start (starts of A seen) | PASS: three degraded starts of A restarted by `confirm-boot` (bootcount 1, 2, 3), back to B on the fourth with no restart after it; recovered with a new `data`; run after 4.13 by Claude Code over SSH and on the serial console from the PC |
 | 4.13 Panic: restart after ~10 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart | PASS on the restarts: panic restart after 11.2 s; `kill -STOP 1` ignored; `kill -SEGV 1`: watchdog restart after 16.7 s; not on the console: `sysrq: Trigger a crash` (cause not established) and systemd's `Freezing execution.`; run before 4.12 by Claude Code over SSH |
 | 4.14 SWUpdate's own folder: no `check_tmpdir` warning, paths under `/run/devctl-update/tmp`, folder removed | PASS on what was recorded (`912550a`, run before 4.4): folder removed, confirmed on A and then on B; no warning and the paths under `/run/devctl-update/tmp` seen on 4.4's first update (same `devctl-update`); 4.14's own update output not recorded |
+| 4.15 The older slot joins the home network over the built-in adapter | PASS, and both networks up again after the way back; run by Claude Code over SSH and on the serial console |
 
 ---
 

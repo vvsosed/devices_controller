@@ -1,13 +1,18 @@
 import os
 import unittest
 
-from devctl.wificreds import parse, render, render_placeholder
+from devctl.wificreds import given, parse, render, render_placeholder
 
 OK = {"WIFI_SSID": "n", "WIFI_PSK": "12345678", "WIFI_COUNTRY": "DE"}
+AP = {"AP_SSID": "a", "AP_PSK": "abcdefgh", "WIFI_COUNTRY": "DE"}
 TEMPLATE = "@WIFI_SSID@|@WIFI_PSK@|@WIFI_COUNTRY@"
-# The template the devctl-network recipe renders.
-TEMPLATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
-                             "recipes-connectivity", "devctl-network", "files", "wpa_supplicant-wlan0.conf.in")
+# The files of the devctl-network recipe: the two templates it renders, and
+# the example of the credentials file.
+FILES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
+                     "recipes-connectivity", "devctl-network", "files")
+TEMPLATE_FILE = os.path.join(FILES, "wpa_supplicant-home0.conf.in")
+AP_TEMPLATE_FILE = os.path.join(FILES, "wpa_supplicant-ap0.conf.in")
+EXAMPLE_FILE = os.path.join(FILES, "wifi-credentials.env.example")
 
 
 class ParseTest(unittest.TestCase):
@@ -160,6 +165,65 @@ class PlaceholderTest(unittest.TestCase):
         self.assertEqual(network_block(out), ['ssid="n"', 'psk="12345678"', "key_mgmt=WPA-PSK"])
         self.assertFalse([line for line in out.splitlines() if line.strip().startswith("disabled")])
         self.assertNotIn("CHANGE_ME", out)
+
+
+class AccessPointTest(unittest.TestCase):
+    """The board's own network. Its name and password come from the same file;
+    an open access point, or one whose password is public (the example's, the
+    placeholder's), must never come out of a build."""
+
+    def setUp(self):
+        with open(AP_TEMPLATE_FILE, encoding="utf-8") as fh:
+            self.template = fh.read()
+        with open(EXAMPLE_FILE, encoding="utf-8") as fh:
+            self.example = fh.read()
+
+    def test_parse_reads_the_access_point_keys(self):
+        self.assertEqual(parse("AP_SSID=a\nAP_PSK=abcdefgh\n"), {"AP_SSID": "a", "AP_PSK": "abcdefgh"})
+
+    def test_given(self):
+        for creds, network, expected in (({}, "AP", False), (OK, "AP", False), (OK, "WIFI", True),
+                                         (AP, "WIFI", False),
+                                         ({"AP_PSK": "x"}, "AP", True), ({"AP_SSID": ""}, "AP", True)):
+            with self.subTest(creds=creds, network=network):
+                self.assertIs(given(creds, network), expected)
+
+    def test_template(self):
+        out = render(self.template, {**OK, **AP}, "AP")
+        self.assertEqual(network_block(out), ["mode=2", 'ssid="a"', 'psk="abcdefgh"', "frequency=2412",
+                                              "key_mgmt=WPA-PSK", "proto=RSN", "pairwise=CCMP", "group=CCMP",
+                                              "wps_disabled=1"])
+        self.assertIn("country=DE", out.splitlines())
+        self.assertNotIn("@", "".join(line for line in out.splitlines() if not line.startswith("#")))
+
+    def test_bad_values_are_refused_by_name(self):
+        for field, bad in (("AP_SSID", ""), ("AP_SSID", "x" * 33), ("AP_SSID", 'a"b'),
+                           ("AP_PSK", ""), ("AP_PSK", "1234567"), ("AP_PSK", "x" * 64), ("AP_PSK", 'ab"cdefgh')):
+            with self.subTest(field=field, bad=bad):
+                with self.assertRaisesRegex(ValueError, field) as ctx:
+                    render(self.template, {**AP, field: bad}, "AP")
+                if bad:
+                    self.assertNotIn(bad, str(ctx.exception))
+
+    def test_one_missing_value_is_refused(self):
+        for field in ("AP_SSID", "AP_PSK"):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
+                render(self.template, {k: v for k, v in AP.items() if k != field}, "AP")
+
+    def test_same_name_as_the_home_network_is_refused(self):
+        """home0 would find the board's own access point and could join it."""
+        with self.assertRaisesRegex(ValueError, "AP_SSID.*WIFI_SSID"):
+            render(self.template, {**OK, **AP, "AP_SSID": OK["WIFI_SSID"]}, "AP")
+
+    def test_placeholder_is_turned_off(self):
+        block = network_block(render_placeholder(self.template, "", "AP"))
+        self.assertEqual(block[0], "disabled=1")
+        self.assertIn('ssid="CHANGE_ME"', block)
+
+    def test_the_example_file_sets_no_access_point(self):
+        self.assertFalse(given(parse(self.example), "AP"))
+        for key in ("AP_SSID", "AP_PSK"):
+            self.assertIn("#%s=" % key, self.example.splitlines())
 
 
 if __name__ == "__main__":

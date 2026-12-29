@@ -20,6 +20,7 @@ SRC_URI:append:orange-pi-zero-plus = " \
     file://0001-arm64-dts-orangepi-zero-plus-enable-header-USB-ports.patch \
     file://0002-arm64-dts-orangepi-zero-plus-add-the-TinyRTC-clock-m.patch \
     file://0003-arm64-dts-orangepi-zero-plus-let-the-CPU-slow-down-w.patch \
+    file://0004-wifi-mt7601u-do-not-warn-about-power-values-out-of-r.patch \
 "
 
 # fdtget, for the device-tree assertion.
@@ -79,6 +80,13 @@ DEVCTL_REQUIRED_CONFIG:orange-pi-zero-plus = ' \
     CONFIG_RTC_SYSTOHC=y \
     CONFIG_RTC_SYSTOHC_DEVICE="rtc0" \
     CONFIG_PANIC_TIMEOUT=10 \
+    CONFIG_MT7601U=m \
+    CONFIG_NF_NAT=m \
+    CONFIG_NF_TABLES=m \
+    CONFIG_NF_TABLES_IPV4=y \
+    CONFIG_NFT_NAT=m \
+    CONFIG_NFT_MASQ=m \
+    CONFIG_NFT_FIB_IPV4=m \
 '
 
 # --- Assertion: header USB ports, flash, Wi-Fi and clock module in the DT ----

@@ -116,6 +116,19 @@ update file, or README and runbook need a reflash or provisioning step.
   `systemd-journal-flush.service`, `devctl_check_journal_on_data`, README, runbook
   3.22. The drop-in does two things: it brings the mount in (the unit is not enabled),
   and it keeps the journal out of the RAM disk when the mount fails.
+- The Wi-Fi interfaces. `home0` (the dongle): `10-home0.link`, `25-home0.network`,
+  the `.device.wants` link and the configuration's name in `devctl-network.bb`,
+  `devctl_check_network`, README, runbook. `ap0` (the built-in adapter): `if2name=` in
+  `rtl8189fs_git.bb`, `30-ap0.network`, the same places of `devctl-network.bb`,
+  `devctl_check_wifi_driver_options`, `devctl_check_network`, `wifi-load-test.sh`
+  (both names), README, runbook.
+- The access point's address, `192.168.77.1`: `30-ap0.network`, `resolved-ap0.conf`,
+  `devctl_check_network`, README, runbook (4.7 has it in hexadecimal). Its channel, 1
+  (2412 MHz): `wpa_supplicant-ap0.conf.in`, its unit test, `devctl_check_network`,
+  README, runbook 3.23.
+- The older slot joins the home network as `wlan0`, with files of its own: do not reuse
+  the names `wpa_supplicant-wlan0.conf` and `25-wireless.network`, and keep the mask of
+  `wpa_supplicant@wlan0.service` (the `/etc` overlay is shared by both slots).
 - The CPU's speeds (408, 648, 816 MHz): kernel patch 0003,
   `DEVCTL_KERNEL_CPU_SPEEDS` in `linux-mainline_%.bbappend`, README, runbook
   3.21. Nothing sets the CPU's voltage, so no speed above 816 MHz before the
@@ -225,7 +238,8 @@ built and which checks passed. The runbook's result fields are for the owner.
   firmware in `2026-12-13-base-firmware-design.md`, the clock module (TinyRTC)
   in `2026-12-25-tinyrtc-clock-design.md`, the CPU slowing down when hot in
   `2026-12-26-cpu-thermal-throttling-design.md`, the log on the SSD in
-  `2026-12-27-journal-on-ssd-design.md`
+  `2026-12-27-journal-on-ssd-design.md`, the access point and the Wi-Fi dongle in
+  `2026-12-29-wifi-access-point-design.md`
 - Plans: `docs/superpowers/plans/`, same names without `-design`
 - Hardware acceptance runbook: `docs/superpowers/runbooks/2026-12-13-base-firmware-acceptance.md`
   (the single source for the commands the owner types)

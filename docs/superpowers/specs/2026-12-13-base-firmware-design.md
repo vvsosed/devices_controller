@@ -391,6 +391,10 @@ seven minutes at 1.5 Mbaud, seconds over Ethernet.
 
 ### 8.6 Networking
 
+(The Wi-Fi part is changed by `2026-12-29-wifi-access-point-design.md`: a USB dongle,
+`home0`, joins the home network, and the built-in adapter is the board's own access
+point, `ap0`.)
+
 - systemd-networkd. `eth0` and `wlan0` both use DHCP; Ethernet is preferred
   when both are up. Time comes from NTP.
 - **Ethernet** is Gigabit through an external PHY. The upstream device tree
