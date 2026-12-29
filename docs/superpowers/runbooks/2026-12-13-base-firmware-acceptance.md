@@ -2329,31 +2329,38 @@ confirmed (`fw_printenv upgrade_available` says `0`): parts 3 and 4 are starts t
 would count in a trial. Over SSH, with the serial console connected. Parts 3 and 4
 hang the SSH session (leave it with `Enter`, `~`, `.`).
 
-After every restart, two commands show what this start found:
+After every restart, these commands show what this start found. The second prints all
+kept records one after the other, `console-ramoops-0` first; each ends with a line that
+starts with `ECC:`.
 
 ```
 # journalctl -b -t systemd-pstore --no-pager
-# journalctl -b -t systemd-pstore -o cat --output-fields=FILE --no-pager | tail -n 25
+# journalctl -b -t systemd-pstore -o cat --output-fields=FILE --no-pager > /run/kept.txt; wc -l /run/kept.txt
+# grep -n -e devctl-test -e 'Kernel panic' -e 'Restarting system' -e '^ECC:' /run/kept.txt
+# systemctl is-system-running --wait; systemctl --failed --no-legend; ls /sys/fs/pstore
 ```
+
+**Must see, each time.** `running`, no failed unit, and nothing in `/sys/fs/pstore`: what
+was copied is deleted there. `ECC: No errors detected`; if it says
+`ECC: N Corrected bytes, M unrecoverable blocks`, write the numbers into the result.
 
 **1. The memory.**
 
 ```
-# dmesg | grep -E 'ramoops|persistent_ram'
+# dmesg | grep ramoops
 # grep 50000000 /proc/iomem
 # systemctl is-enabled systemd-pstore; systemctl --failed --no-legend
 ```
 
 **Must see.** `ramoops: using 0x80000@0x50000000, ecc: 16`. A line
 `50000000-5007ffff : reserved`. `enabled`, no failed unit. A line
-`persistent_ram: uncorrectable error in header` is normal after the power was off or
+`ramoops: uncorrectable error in header` is normal after the power was off or
 the older slot ran: there was nothing to read.
 
-**2. A normal restart.** `# reboot`, then the two commands.
+**2. A normal restart.** `# reboot`, then the commands above.
 
-**Must see.** `PStore console-ramoops-0.` and no `dmesg-ramoops`. The messages end with
-`reboot: Restarting system` (after it a line about corrected errors), which
-`journalctl -k -b -1` does not have. No failed unit, `ls /sys/fs/pstore` shows nothing.
+**Must see.** `PStore console-ramoops-0.` and no `dmesg-ramoops`. The last message before
+the `ECC:` line is `reboot: Restarting system`, which `journalctl -k -b -1` does not have.
 
 **3. A crash the kernel notices.** As in 4.13, with a line of our own before it:
 
@@ -2361,9 +2368,10 @@ the older slot ran: there was nothing to read.
 # sync; echo devctl-test-3 > /dev/kmsg; echo c > /proc/sysrq-trigger
 ```
 
-**Must see.** A restart after about 10 seconds. Then both `PStore dmesg-ramoops-0.` and
-`PStore console-ramoops-0.`, both with `devctl-test-3` and
-`Kernel panic - not syncing: sysrq triggered crash`. `running`, no failed unit.
+**Must see.** A restart after about 10 seconds. Then both `PStore console-ramoops-0.` and
+`PStore dmesg-ramoops-0.`; the `grep` shows `devctl-test-3`,
+`Kernel panic - not syncing: sysrq triggered crash` and the `ECC:` line twice, in this
+order.
 
 **4. A stop the kernel does not notice.** As in 3.16:
 
@@ -2372,12 +2380,11 @@ the older slot ran: there was nothing to read.
 ```
 
 **Must see.** A restart by the watchdog within about 30 seconds. Then only
-`PStore console-ramoops-0.`, with `devctl-test-4` among its last lines. `running`, no
-failed unit.
+`PStore console-ramoops-0.`, with `devctl-test-4` a few lines before the `ECC:` line.
 
 **5. Without power.** `# poweroff`, unplug the board for a minute, plug it in again.
 
-**Must see.** A normal start. `-- No entries --` for the first command, no failed unit.
+**Must see.** A normal start. `-- No entries --` for the first command.
 
 **Result:**
 

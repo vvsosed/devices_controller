@@ -599,8 +599,15 @@ journalctl -b -t systemd-pstore -o cat --output-fields=FILE | less
   `reboot: Restarting system`.
 - A `dmesg-ramoops-0` beside `console-ramoops-0` means that the kernel noticed the
   crash itself. If it froze, there is only the second.
+- The last line, `ECC: No errors detected`, is not the kernel's: it says that the RAM kept
+  the messages without a wrong byte.
+- They begin a few seconds into the start they come from. The copying empties the RAM,
+  and with it what the running start has written so far; those lines are in that
+  start's own log (`journalctl -k -b -1`). So a second crash in about the first minute
+  of a start can cost the messages of both.
 - If a start found none, the RAM had lost them. That points to the power, unless the
-  board was switched off or the other slot's older image ran before.
+  board was switched off. After the other slot's older image ran, which does not know
+  this RAM, they can also be missing, damaged or from an earlier start.
 
 ## Known limits
 
@@ -632,9 +639,10 @@ journalctl -b -t systemd-pstore -o cat --output-fields=FILE | less
   `echo 4 > /sys/module/8189fs/parameters/rtw_drv_log_level`, then `dmesg`;
   the level holds until the next start.
 - What the kernel says when it crashes comes into the log at the next start only
-  (see "Reading the log"), and not after a power cut, which can also cost the log its
-  last minute. What programs wrote to the log in the last minute before a crash is
-  lost, and so is all they wrote if it comes in about the first 15 seconds of a start.
+  (see "After a crash, a freeze or a restart you cannot explain"), and not after a
+  power cut, which can also cost the log its last minute. What programs wrote to the
+  log in the last minute before a crash is lost, and so is all they wrote if it comes
+  in about the first 15 seconds of a start.
 - `/etc` changes live in one overlay on `/data`, shared by both slots. A file
   changed on the device shadows the same file of a newer image.
 - SWUpdate does not ask the disk to flush its cache before it switches the
