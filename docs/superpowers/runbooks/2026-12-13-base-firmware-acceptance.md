@@ -2353,9 +2353,9 @@ was copied is deleted there. `ECC: No errors detected`; if it says
 ```
 
 **Must see.** `ramoops: using 0x80000@0x50000000, ecc: 16`. A line
-`50000000-5007ffff : reserved`. `enabled`, no failed unit. A line
-`ramoops: uncorrectable error in header` is normal after the power was off or
-the older slot ran: there was nothing to read.
+`50000000-5007ffff : reserved`. `enabled`, no failed unit. Lines like
+`ramoops: error in header, 5` and `ramoops: uncorrectable error in header` are normal
+after the power was off or the older slot ran: there was nothing to read.
 
 **2. A normal restart.** `# reboot`, then the commands above.
 
@@ -2386,7 +2386,22 @@ order.
 
 **Must see.** A normal start. `-- No entries --` for the first command.
 
-**Result:**
+**Result:** parts 1 to 4 PASS, image of `6630b85` in slot A, 2026-12-29, run by Claude
+Code over SSH with the serial console recorded. After every start `running`, no failed
+unit, `/sys/fs/pstore` empty; `ECC: No errors detected` for every record. The board was
+at about 44 °C before the update.
+
+- Part 1, the first start after the update from slot B: `using 0x80000@0x50000000, ecc:
+  16`, `50000000-5007ffff : reserved`, `enabled`, `-- No entries --`. Three lines
+  `error in header` and one `uncorrectable error in header` before it.
+- Part 2: `PStore console-ramoops-0.` only, 438 lines from the kernel's first one to
+  `reboot: Restarting system`. The log of that start does not have this last line.
+- Part 3: restart 11.3 s after the panic line. Both records, each with `devctl-test-3`,
+  the panic line and the call trace. The first begins 8 s into its start, at the copying.
+  The log of that start has the panic line too, but nothing after it.
+- Part 4: restart 16.8 s after `devctl-test-4`. `PStore console-ramoops-0.` only, ending
+  with `devctl-test-4` and `watchdog: watchdog0: watchdog did not stop!`.
+- Part 5: not run yet.
 
 ---
 

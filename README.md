@@ -601,10 +601,10 @@ journalctl -b -t systemd-pstore -o cat --output-fields=FILE | less
   crash itself. If it froze, there is only the second.
 - The last line, `ECC: No errors detected`, is not the kernel's: it says that the RAM kept
   the messages without a wrong byte.
-- They begin a few seconds into the start they come from. The copying empties the RAM,
-  and with it what the running start has written so far; those lines are in that
-  start's own log (`journalctl -k -b -1`). So a second crash in about the first minute
-  of a start can cost the messages of both.
+- If the start they come from had copied messages itself, they begin a few seconds into
+  it. The copying empties the RAM, and with it what the running start has written so
+  far; those lines are in that start's own log (`journalctl -k -b -1`). So a second
+  crash in about the first minute of a start can cost the messages of both.
 - If a start found none, the RAM had lost them. That points to the power, unless the
   board was switched off. After the other slot's older image ran, which does not know
   this RAM, they can also be missing, damaged or from an earlier start.
