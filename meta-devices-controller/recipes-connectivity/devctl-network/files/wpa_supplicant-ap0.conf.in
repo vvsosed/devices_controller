@@ -1,0 +1,28 @@
+# wpa_supplicant config consumed by wpa_supplicant@ap0.service: the board's own
+# network, an access point on the built-in adapter.
+#
+# TEMPLATE: the country, the name and the password below are filled in at BUILD
+# TIME by the devctl-network recipe from the gitignored wifi-credentials.env
+# (AP_SSID and AP_PSK; see wifi-credentials.env.example). They are not in git,
+# but they are in this file in clear, so in the image and the update file.
+# Without them a placeholder network ships turned off, and there is no access
+# point. (As in the home network's file: substitution tokens only on the
+# country, ssid and psk lines, and exactly one network={ line.)
+#
+# frequency: channel 1, as far as possible from the home router's (11).
+# WPA2 with AES only.
+ctrl_interface=/run/wpa_supplicant
+ctrl_interface_group=0
+update_config=1
+country=@WIFI_COUNTRY@
+
+network={
+    mode=2
+    ssid="@AP_SSID@"
+    psk="@AP_PSK@"
+    frequency=2412
+    key_mgmt=WPA-PSK
+    proto=RSN
+    pairwise=CCMP
+    group=CCMP
+}
