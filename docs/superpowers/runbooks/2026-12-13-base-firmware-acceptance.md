@@ -2306,7 +2306,20 @@ the test will fail, so stop it and look at that device.
 devices`), and the last line `PASS`. On the serial console no `U-Boot SPL` line after
 the start of the test: the board did not restart. If it did, keep the recording.
 
-**Result:** ______________
+**Result:** PASS, image of `4e0c15a`, 2026-12-29, run by Claude Code over SSH with two
+phones of the owner on the access point and the serial console recorded: 20 rounds in
+65 minutes, every `heavy` line `loaded 2 of 2 devices`, last line `PASS`; no
+`U-Boot SPL` on the console, the same boot id before and after, no failed unit, and
+`home0` connected all the time.
+
+- The router answered 2600 of 2600 pings, and all 60 downloads brought data: 3.8 to
+  10.1 Mbit/s each under load, two at a time (the router on channel 11, 20 MHz).
+- Both phones were back 2 to 6 s after they were thrown off in 17 of the 20 rounds, and
+  after 10, 21 and 24 s in the other three.
+- 39 to 46 °C. Free memory 414800 kB after round 1 and 408200 kB at the end, between
+  406456 and 416348 kB on the way.
+- The kernel's only message in that time: `hrtimer: interrupt took 630646 ns`, once,
+  in round 1.
 
 ---
 
@@ -2339,7 +2352,7 @@ the start of the test: the board did not restart. If it did, keep the recording.
 | 3.23 The two networks: `home0` on the home network, `ap0` on channel 1 | PASS, image of `4e0c15a`; run by Claude Code over SSH |
 | 3.24 A device on the access point: address, internet, SSH from both networks | PASS, image of `4e0c15a`; by the owner and by Claude Code over SSH |
 | 3.25 Router and dongle go away and come back; a start without the dongle | PASS, image of `4e0c15a`; one USB port only; the router came back on channel 1 |
-| 3.26 One hour of load with two devices: `PASS`, no restart | |
+| 3.26 One hour of load with two devices: `PASS`, no restart | PASS, image of `4e0c15a`: 20 rounds, 2600 of 2600 pings, no restart; run by Claude Code over SSH, serial console recorded on the PC |
 
 ---
 

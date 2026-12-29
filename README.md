@@ -75,12 +75,12 @@ hardware".
 **Verified on the board: what the runbook records.** A successful build
 proves nothing about the board. The owner runs the runbook (stages 0 to 5,
 five gates); its results header and its gate summaries say what was run on
-the board and what was seen. As of 2026-12-28: gate 1 is passed (stages 0
+the board and what was seen. As of 2026-12-29: gate 1 is passed (stages 0
 and 1). The runbook has entries for every step of stage 2 but 2.3
 (provisioning over the network), for every step of stage 3 but 3.2 and 3.5
-(Ethernet), the optional 3.16 and 3.23 to 3.26 (the two Wi-Fi networks), and for every step of stage 4 (updates) but 4.15; some of
-them say what was not recorded, and 3.22 (the log on the SSD) still lacks its last
-part, the log after an update.
+(Ethernet) and the optional 3.16, and for every step of stage 4 (updates) but 4.15;
+some of them say what was not recorded, and 3.22 (the log on the SSD) still lacks its
+last part, the log after an update.
 Gates 2 and 3 are not passed yet. Of stage 5 (the clock module) 5.2 to 5.5 have
 results, 5.2 without its meter readings.
 A step without a result there is not verified, and a claim about the board in
@@ -438,10 +438,10 @@ and says what was not recorded.
 
 ## The two Wi-Fi networks
 
-On the board: runbook 3.23 to 3.25 (2026-12-29, the results are there). **Not yet
-verified**: an hour of load with this image (3.26) and the way back to the older slot
-(4.15) have no result yet. The reasons for this arrangement, and what was tried before,
-are in the design, `docs/superpowers/specs/2026-12-29-wifi-access-point-design.md`.
+On the board: runbook 3.23 to 3.26 (2026-12-29, the results are there). **Not yet
+verified**: the way back to the older slot (4.15) has no result yet. The reasons for
+this arrangement, and what was tried before, are in the design,
+`docs/superpowers/specs/2026-12-29-wifi-access-point-design.md`.
 
 | | `home0` | `ap0` |
 |---|---|---|
@@ -597,12 +597,12 @@ the log is in RAM, as `/data` is not there. The settings are in
   kernel's source, no runbook step tests it.
 - Development keys and an empty root password until the device is claimed. The
   signing key is generated on the build machine (`make keys`).
-- The access point takes 15 devices at most, sensors and phones together. More than
-  one at a time has not been tried yet (runbook 3.26).
+- The access point takes 15 devices at most, sensors and phones together. Two
+  at a time have been tried (runbook 3.26), not more.
 - A request *to* a device that dozes to save power can take about 3 seconds; what
   the device sends by itself should hardly be held up.
 - While the access point is busy the home connection is slow: typically 4 Mbit/s in
-  the trial.
+  the trial, and 3.8 to 10.1 Mbit/s for each of two downloads in runbook 3.26.
 - A new image is confirmed without a look at the Wi-Fi: with a wrong password in it,
   the board stays on it. The access point, or the serial console, is the way in.
 - The built-in Wi-Fi driver prints nothing, not even its errors: every level that keeps
