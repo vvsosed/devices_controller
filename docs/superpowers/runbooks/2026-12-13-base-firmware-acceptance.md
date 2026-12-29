@@ -2176,7 +2176,13 @@ was built with `AP_SSID` and `AP_PSK` in the credentials file.
 
 Do not copy network names, passphrases or hardware addresses into the result.
 
-**Result:** ______________
+**Result:** PASS, image of `4e0c15a`, 2026-12-29, run by Claude Code over SSH from the
+PC, after the update (installed to slot B, confirmed at the first start). `home0`
+`routable` and `configured`, -53 dBm, on the home router's channel 11; `ap0` `routable`
+and `configured` with `192.168.77.1/24` before any device had joined; `wlan0` `off` and
+`unmanaged`. `wpa_state=COMPLETED`, `mode=AP`, `freq=2412`, `key_mgmt=WPA2-PSK`;
+`ip_forward` `1`; `masked`, `active` twice; no failed unit, `running`, `0` lines. The
+start took 14.7 s (kernel and user space).
 
 ### 3.24 A device on the access point
 
@@ -2213,7 +2219,8 @@ step cuts SSH over the home network.
 
 **Do.**
 
-1. Note `systemd-analyze | head -n 1` of the present start.
+1. Note how long the present start took:
+   `# journalctl -b -o cat --no-pager | grep 'Startup finished'`.
 2. Switch the home router off for a minute, then on. On the serial console, once the
    router is ready:
    `# date; until ping -c 1 -W 1 $(ip -4 route show default dev home0 | awk '{print $3; exit}') >/dev/null 2>&1; do sleep 1; done; date`
@@ -2222,7 +2229,7 @@ step cuts SSH over the home network.
    `networkctl list --no-pager` shows `home0` as `routable`. Three times, another
    USB port once.
 4. `# reboot` with the dongle pulled out. After the start:
-   `# systemd-analyze | head -n 1; systemctl --failed --no-legend; systemctl is-system-running`.
+   `# journalctl -b -o cat --no-pager | grep 'Startup finished'; systemctl --failed --no-legend; systemctl is-system-running`.
    Then put the dongle in.
 
 **Must see.**
@@ -2309,7 +2316,7 @@ the start of the test: the board did not restart. If it did, keep the recording.
 | 3.20 Administration tools: tmux, nano, curl, rsync; no vi | PASS, image of `99ffe2c`: over SSH, from the PC (rsync) and on the serial console (`vt220`, nano) |
 | 3.21 CPU speeds at rest and under load; slows down at a simulated 82 °C and recovers; 4000 changes of speed; ten restarts | PASS, with a simulated temperature |
 | 3.22 The log is on the SSD and survives a normal and a sudden restart; without `/data`, or with a failed mount (both simulated), it stays in RAM | PASS; part 5 (the other slot's starts after the next update) is open |
-| 3.23 The two networks: `home0` on the home network, `ap0` on channel 1 | |
+| 3.23 The two networks: `home0` on the home network, `ap0` on channel 1 | PASS, image of `4e0c15a`; run by Claude Code over SSH |
 | 3.24 A device on the access point: address, internet, SSH from both networks | |
 | 3.25 Router and dongle go away and come back; a start without the dongle | |
 | 3.26 One hour of load with two devices: `PASS`, no restart | |
@@ -2936,6 +2943,8 @@ board.
 from the PC): `disabled` twice, `inactive` twice; the listening sockets
 `/proc/net/tcp 3600007F:0035`, `/proc/net/tcp 3500007F:0035`,
 `/proc/net/tcp6 00000000000000000000000000000000:0016`, nothing else.
+Listening sockets again on 2026-12-29, image of `4e0c15a`, first start after the
+update: those three and `/proc/net/tcp 014DA8C0:0035`, nothing else.
 
 ### 4.8 The new slot cannot be loaded: U-Boot returns at once
 
